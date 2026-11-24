@@ -745,6 +745,20 @@ test("automaton targets stay at least 44 CSS pixels at every viewport width", ()
   assert.equal(hit["stroke-width"], "44");
 });
 
+test("linked detail containers scroll their own tables at 320 px", () => {
+  for (const id of ["history-detail", "node-detail", "edge-detail"]) {
+    const declarations = cssDeclarationsFor(`#${id}`);
+    assert.ok(declarations, `#${id} must have a dedicated rule`);
+    assert.equal(
+      declarations["overflow-x"],
+      "auto",
+      `#${id} must scroll its tables internally`,
+    );
+    assert.equal(declarations["max-width"], "100%");
+    assert.equal(declarations["min-width"], "0");
+  }
+});
+
 test("linked-view controls and text alternatives are present and native", () => {
   for (const id of [
     "k-select",
