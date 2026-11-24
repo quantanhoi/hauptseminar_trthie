@@ -119,9 +119,11 @@
   .cell-sub { fill: CanvasText; font-size: 11px; }
   .cursor { stroke: CanvasText; stroke-width: 2; stroke-dasharray: 4 3; }
   .unavailable { font-weight: 650; }
+  .automaton-scroll { overflow-x: auto; max-width: 100%; }
   .automaton-svg {
-    width: 100%;
-    max-width: 44rem;
+    width: 704px;
+    min-width: 704px;
+    max-width: 704px;
     height: auto;
     display: block;
   }
@@ -139,6 +141,12 @@
   .node-label { fill: CanvasText; font-size: 15px; font-weight: 700; text-anchor: middle; }
   .node-sub { fill: CanvasText; font-size: 11px; text-anchor: middle; }
   .edge-line { fill: none; stroke: currentColor; stroke-width: 1.8; }
+  .edge-hit {
+    fill: none;
+    stroke: transparent;
+    stroke-width: 44;
+    pointer-events: stroke;
+  }
   .graph-edge:focus-visible .edge-line,
   .graph-edge.selected .edge-line {
     stroke: var(--focus);
@@ -509,26 +517,30 @@
       <strong>Sparse-data caveat.</strong> Small counts, especially the rare
       loose four-cluster state, are descriptive only.
     </p>
-    <svg id="automaton-svg" class="automaton-svg" viewBox="0 0 640 400" role="img"
-         aria-labelledby="automaton-svg-title automaton-svg-desc">
-      <title id="automaton-svg-title">E-class automaton</title>
-      <desc id="automaton-svg-desc">
-        A directed graph of precomputed E-classes with symbol-labelled
-        transitions. The textual edge list below repeats every source, emitted
-        macrostate, target, count, and probability.
-      </desc>
-      <defs>
-        <marker id="automaton-arrow" viewBox="0 0 10 10" refX="9" refY="5"
-                markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-          <path d="M0,0 L10,5 L0,10 z"></path>
-        </marker>
-      </defs>
-      <g id="automaton-layer"></g>
-    </svg>
+    <div class="automaton-scroll">
+      <svg id="automaton-svg" class="automaton-svg" viewBox="0 0 640 400" role="img"
+           aria-labelledby="automaton-svg-title automaton-svg-desc">
+        <title id="automaton-svg-title">E-class automaton</title>
+        <desc id="automaton-svg-desc">
+          A directed graph of precomputed E-classes with symbol-labelled
+          transitions. The textual edge list below repeats every source, emitted
+          macrostate, target, count, and probability.
+        </desc>
+        <defs>
+          <marker id="automaton-arrow" viewBox="0 0 10 10" refX="9" refY="5"
+                  markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z"></path>
+          </marker>
+        </defs>
+        <g id="automaton-layer"></g>
+      </svg>
+    </div>
     <p class="note">
       Edge labels abbreviate the three macrostates as Large, Loose, and Tetra;
       each label's title gives the full name. Focus a node or edge with the
-      keyboard and press Enter or Space to select it.
+      keyboard and press Enter or Space to select it; focus returns to the
+      re-created item after selection. On narrow screens the graph scrolls
+      horizontally inside its card so the interactive targets keep their size.
     </p>
     <div class="controls" role="group" aria-label="Automaton selection">
       <div class="field">
@@ -694,6 +706,11 @@
     tetra_like: 2,
   });
 
+  var AUTOMATON_VIEWBOX_WIDTH = 640;
+  var AUTOMATON_MIN_WIDTH_PX = 704;
+  var AUTOMATON_NODE_DIAMETER_UNITS = 60;
+  var AUTOMATON_EDGE_HIT_WIDTH_UNITS = 44;
+
   function isFiniteNumber(value) {
     return typeof value === "number" && Number.isFinite(value);
   }
@@ -702,6 +719,49 @@
     var places = digits === undefined ? 3 : digits;
     if (!isFiniteNumber(value)) return "Unavailable";
     return value.toFixed(places);
+  }
+
+  function automatonHitTargets(viewportWidth) {
+    var viewport = isFiniteNumber(Number(viewportWidth))
+      ? Number(viewportWidth)
+      : AUTOMATON_MIN_WIDTH_PX;
+    // The SVG keeps a fixed layout width; the scroll container absorbs narrow
+    // viewports, so node and edge hit targets are never scaled below 44 px.
+    var renderedWidth = AUTOMATON_MIN_WIDTH_PX;
+    var scale = renderedWidth / AUTOMATON_VIEWBOX_WIDTH;
+    return {
+      viewportWidth: viewport,
+      renderedWidth: renderedWidth,
+      scale: scale,
+      nodeDiameter: AUTOMATON_NODE_DIAMETER_UNITS * scale,
+      edgeWidth: AUTOMATON_EDGE_HIT_WIDTH_UNITS * scale,
+    };
+  }
+
+  function focusGraphTarget(layer, focus) {
+    if (!layer || !focus || typeof focus.type !== "string") return false;
+    var attribute = focus.type === "node" ? "data-node" : "data-edge";
+    var stack = [layer];
+    while (stack.length) {
+      var current = stack.pop();
+      var children = current && current.children ? current.children : [];
+      for (var index = 0; index < children.length; index += 1) {
+        var child = children[index];
+        if (
+          child &&
+          typeof child.getAttribute === "function" &&
+          child.getAttribute(attribute) === focus.value
+        ) {
+          if (typeof child.focus === "function") {
+            child.focus();
+            return true;
+          }
+          return false;
+        }
+        stack.push(child);
+      }
+    }
+    return false;
   }
 
   function symbolLabel(symbol) {
@@ -844,34 +904,57 @@
     return members;
   }
 
-  function aggregateClassDistribution(fold, state) {
-    var weights = {};
-    var totalSupport = 0;
-    classMembers(fold, state).forEach(function (member) {
-      var rows = contextRowsFor(fold, member.history);
-      var support = isFiniteNumber(member.support) ? member.support : 0;
-      if (!rows.length || support <= 0) return;
-      totalSupport += support;
-      rows.forEach(function (row) {
-        var key = historyKey(row.future);
-        if (!key || !isFiniteNumber(row.probability)) return;
-        if (!weights[key]) {
-          weights[key] = { future: row.future.slice(), weight: 0 };
-        }
-        weights[key].weight += row.probability * support;
-      });
+  function stateCounts(fold) {
+    if (!fold) return null;
+    var markovSources = {};
+    (fold.markovMatrix || []).forEach(function (row) {
+      if (row && row.source !== undefined) markovSources[row.source] = true;
     });
-    if (totalSupport <= 0) return { totalSupport: 0, distribution: [] };
-    var distribution = Object.keys(weights).map(function (key) {
+    var histories = fold.mapping ? Object.keys(fold.mapping).length : 0;
+    var classes = {};
+    if (fold.mapping) {
+      Object.keys(fold.mapping).forEach(function (key) {
+        classes[fold.mapping[key]] = true;
+      });
+    }
+    return {
+      markov1: Object.keys(markovSources).length,
+      context: histories,
+      epsilon: Object.keys(classes).length,
+    };
+  }
+
+  function nodeDetail(fold, state) {
+    if (!fold || !fold.mapping || state === null || state === undefined) {
+      return null;
+    }
+    if (automatonNodes(fold).indexOf(state) < 0) return null;
+    var members = classMembers(fold, state);
+    if (!members.length) return null;
+    var outgoing = automatonEdges(fold).filter(function (edge) {
+      return edge.source === state;
+    });
+    var distribution = outgoing.map(function (edge) {
       return {
-        future: weights[key].future,
-        probability: weights[key].weight / totalSupport,
+        symbol: edge.symbol,
+        target: edge.target,
+        count: edge.count,
+        probability: edge.probability,
       };
     });
-    distribution.sort(function (a, b) {
-      return b.probability - a.probability;
+    var top = null;
+    distribution.forEach(function (row) {
+      if (!top || row.probability > top.probability) top = row;
     });
-    return { totalSupport: totalSupport, distribution: distribution };
+    return {
+      state: state,
+      members: members,
+      memberCount: members.length,
+      distribution: distribution,
+      dominant: top ? top.symbol : null,
+      dominantProbability: top ? top.probability : null,
+      outgoing: outgoing,
+    };
   }
 
   function automatonNodes(fold) {
@@ -916,31 +999,6 @@
   function automatonEdgeKey(edge) {
     if (!edge) return null;
     return edge.source + "|" + edge.symbol + "|" + edge.target;
-  }
-
-  function nodeDetail(fold, state) {
-    if (!fold || !fold.mapping || state === null || state === undefined) {
-      return null;
-    }
-    if (automatonNodes(fold).indexOf(state) < 0) return null;
-    var members = classMembers(fold, state);
-    if (!members.length) return null;
-    var aggregate = aggregateClassDistribution(fold, state);
-    var outgoing = automatonEdges(fold).filter(function (edge) {
-      return edge.source === state;
-    });
-    var top = aggregate.distribution.length ? aggregate.distribution[0] : null;
-    return {
-      state: state,
-      members: members,
-      memberCount: members.length,
-      totalSupport: aggregate.totalSupport,
-      distribution: aggregate.distribution,
-      dominant: top && top.future.length ? top.future[0] : null,
-      dominantFuture: top ? top.future.slice() : null,
-      dominantProbability: top ? top.probability : null,
-      outgoing: outgoing,
-    };
   }
 
   function scoreFor(fold, predictor) {
@@ -2412,22 +2470,20 @@
             node.memberCount +
             " retained " +
             (node.memberCount === 1 ? "history" : "histories") +
-            " with total support n=" +
-            node.totalSupport +
-            ".",
+            ". Member supports are listed below.",
         ),
       );
       elements.nodeDetail.appendChild(
         makeElement(
           "p",
           "",
-          node.dominantFuture
-            ? "Dominant h-step future: " +
-                historyLabel(node.dominantFuture) +
+          node.dominant
+            ? "Dominant next emitted macrostate: " +
+                symbolLabel(node.dominant) +
                 " (p=" +
                 metricText(node.dominantProbability, 4) +
                 ")."
-            : "Dominant h-step future: Unavailable.",
+            : "Dominant next emitted macrostate: Unavailable.",
         ),
       );
 
@@ -2468,21 +2524,27 @@
         makeElement(
           "p",
           "note",
-          "Aggregate future distribution (display roll-up of the fold's precomputed context probabilities, weighted by their precomputed supports; no model is fitted).",
+          "Aggregate next-symbol distribution from the fold's precomputed automaton outgoing edges. For h=1 this is exactly the class distribution; member-level h-step future distributions remain in the history views above.",
         ),
       );
       var distributionTable = makeElement("table");
       distributionTable.appendChild(
-        makeElement("caption", "", "Aggregate h=" + state.h + " future distribution"),
+        makeElement(
+          "caption",
+          "",
+          "Aggregate next-symbol distribution of " + node.state,
+        ),
       );
       var distributionHead = document.createElement("thead");
       var distributionHeadRow = document.createElement("tr");
-      ["Future", "Probability"].forEach(function (label) {
-        var cell = document.createElement("th");
-        cell.scope = "col";
-        cell.textContent = label;
-        distributionHeadRow.appendChild(cell);
-      });
+      ["Emitted macrostate", "Target", "Count", "Probability"].forEach(
+        function (label) {
+          var cell = document.createElement("th");
+          cell.scope = "col";
+          cell.textContent = label;
+          distributionHeadRow.appendChild(cell);
+        },
+      );
       distributionHead.appendChild(distributionHeadRow);
       distributionTable.appendChild(distributionHead);
       var distributionBody = document.createElement("tbody");
@@ -2490,8 +2552,10 @@
         var tableRow = document.createElement("tr");
         var header = document.createElement("th");
         header.scope = "row";
-        header.textContent = historyLabel(row.future);
+        header.textContent = symbolLabel(row.symbol);
         tableRow.appendChild(header);
+        tableRow.appendChild(makeElement("td", "", row.target));
+        tableRow.appendChild(makeElement("td", "", String(row.count)));
         tableRow.appendChild(
           makeElement("td", "", metricText(row.probability, 4)),
         );
@@ -2576,7 +2640,7 @@
       );
     }
 
-    function renderAutomaton(fold) {
+    function renderAutomaton(fold, focus) {
       clearNode(elements.automatonLayer);
       clearNode(elements.nodeSelect);
       clearNode(elements.edgeSelect);
@@ -2660,7 +2724,7 @@
         title.textContent = edgeDescription(edge);
         group.appendChild(title);
 
-        var path;
+        var pathData;
         var labelX;
         var labelY;
         if (edge.source === edge.target) {
@@ -2688,27 +2752,23 @@
           var controlOneY = sourcePoint.y + depth * Math.sin(base - spread - 0.25);
           var controlTwoX = sourcePoint.x + depth * Math.cos(base + spread + 0.25);
           var controlTwoY = sourcePoint.y + depth * Math.sin(base + spread + 0.25);
-          path = makeSvg("path", {
-            d:
-              "M " +
-              startX +
-              " " +
-              startY +
-              " C " +
-              controlOneX +
-              " " +
-              controlOneY +
-              " " +
-              controlTwoX +
-              " " +
-              controlTwoY +
-              " " +
-              endX +
-              " " +
-              endY,
-            "class": "edge-line",
-            "marker-end": "url(#automaton-arrow)",
-          });
+          pathData =
+            "M " +
+            startX +
+            " " +
+            startY +
+            " C " +
+            controlOneX +
+            " " +
+            controlOneY +
+            " " +
+            controlTwoX +
+            " " +
+            controlTwoY +
+            " " +
+            endX +
+            " " +
+            endY;
           labelX = sourcePoint.x + (nodeRadius + 34 + loopIndex * 12) * ux;
           labelY = sourcePoint.y + (nodeRadius + 34 + loopIndex * 12) * uy;
         } else {
@@ -2737,25 +2797,37 @@
             to.x - nodeRadius * unitX + offset * perpendicularX;
           var nonSelfEndY =
             to.y - nodeRadius * unitY + offset * perpendicularY;
-          path = makeSvg("path", {
-            d:
-              "M " +
-              nonSelfStartX +
-              " " +
-              nonSelfStartY +
-              " L " +
-              nonSelfEndX +
-              " " +
-              nonSelfEndY,
-            "class": "edge-line",
-            "marker-end": "url(#automaton-arrow)",
-          });
+          pathData =
+            "M " +
+            nonSelfStartX +
+            " " +
+            nonSelfStartY +
+            " L " +
+            nonSelfEndX +
+            " " +
+            nonSelfEndY;
           labelX =
             (nonSelfStartX + nonSelfEndX) / 2 + 10 * perpendicularX;
           labelY =
             (nonSelfStartY + nonSelfEndY) / 2 + 10 * perpendicularY;
         }
-        group.appendChild(path);
+        group.appendChild(
+          makeSvg("path", {
+            d: pathData,
+            "class": "edge-hit",
+            fill: "none",
+            stroke: "transparent",
+            "stroke-width": String(AUTOMATON_EDGE_HIT_WIDTH_UNITS),
+            "pointer-events": "stroke",
+          }),
+        );
+        group.appendChild(
+          makeSvg("path", {
+            d: pathData,
+            "class": "edge-line",
+            "marker-end": "url(#automaton-arrow)",
+          }),
+        );
         labelX = Math.max(26, Math.min(width - 26, labelX));
         labelY = Math.max(16, Math.min(height - 10, labelY));
         var label = makeSvg("text", {
@@ -2774,7 +2846,7 @@
         group.appendChild(probabilityLabel);
         group.addEventListener("click", function () {
           state.selectedEdge = key;
-          renderAutomaton(fold);
+          renderAutomaton(fold, { type: "edge", value: key });
         });
         group.addEventListener("keydown", function (event) {
           if (
@@ -2784,7 +2856,7 @@
           ) {
             event.preventDefault();
             state.selectedEdge = key;
-            renderAutomaton(fold);
+            renderAutomaton(fold, { type: "edge", value: key });
           }
         });
         elements.automatonLayer.appendChild(group);
@@ -2801,6 +2873,7 @@
           "class": "graph-node" + (selected ? " selected" : ""),
           tabindex: "0",
           role: "button",
+          "data-node": nodeId,
           "aria-label":
             nodeId +
             " class node, " +
@@ -2842,7 +2915,7 @@
         );
         group.addEventListener("click", function () {
           state.selectedState = nodeId;
-          renderAutomaton(fold);
+          renderAutomaton(fold, { type: "node", value: nodeId });
         });
         group.addEventListener("keydown", function (event) {
           if (
@@ -2852,7 +2925,7 @@
           ) {
             event.preventDefault();
             state.selectedState = nodeId;
-            renderAutomaton(fold);
+            renderAutomaton(fold, { type: "node", value: nodeId });
           }
         });
         elements.automatonLayer.appendChild(group);
@@ -2909,6 +2982,7 @@
         ". The textual edge list below repeats every source, emitted macrostate, target, count, and probability.";
       renderNodeDetail(fold, state.selectedState);
       renderEdgeDetail(fold, state.selectedEdge);
+      focusGraphTarget(elements.automatonLayer, focus);
     }
 
     function renderAutomatonTable(fold, experiment) {
@@ -2997,8 +3071,7 @@
         "Accuracy",
         "Log loss",
         "Fallback rate",
-        "Class/state count",
-        "Retained histories",
+        "Precomputed class/state count",
         "Mapped coverage",
       ].forEach(function (label) {
         var cell = document.createElement("th");
@@ -3009,6 +3082,7 @@
       head.appendChild(headRow);
       table.appendChild(head);
 
+      var counts = stateCounts(fold);
       var body = document.createElement("tbody");
       ["markov1", "context", "epsilon"].forEach(function (predictor) {
         var score = scoreFor(fold, predictor);
@@ -3037,14 +3111,7 @@
           makeElement(
             "td",
             "",
-            sensitivity ? String(sensitivity.classCount) : "Unavailable",
-          ),
-        );
-        row.appendChild(
-          makeElement(
-            "td",
-            "",
-            sensitivity ? String(sensitivity.retainedHistories) : "Unavailable",
+            counts ? String(counts[predictor]) : "Unavailable",
           ),
         );
         row.appendChild(
@@ -3062,7 +3129,7 @@
         makeElement(
           "p",
           "note",
-          "Class/state count is the precomputed count for each predictor: Markov-1 source states, context retained histories, or ε-classes. Unavailable cells are not evidence of a good or bad result.",
+          "The class/state count is selected from this fold's own precomputed artifacts: distinct Markov-1 matrix source states, retained context histories, or ε-classes. It is never copied from another predictor or fold. Unavailable cells are not evidence of a good or bad result.",
         ),
       );
     }
@@ -3712,10 +3779,13 @@
     historyDetail: historyDetail,
     classMembers: classMembers,
     nodeDetail: nodeDetail,
+    stateCounts: stateCounts,
     automatonNodes: automatonNodes,
     automatonEdges: automatonEdges,
     automatonEdge: automatonEdge,
     automatonEdgeKey: automatonEdgeKey,
+    automatonHitTargets: automatonHitTargets,
+    focusGraphTarget: focusGraphTarget,
     scoreFor: scoreFor,
     sensitivityFor: sensitivityFor,
     gridRows: gridRows,

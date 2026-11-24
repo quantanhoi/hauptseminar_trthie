@@ -205,10 +205,12 @@ test("the page exposes only the documented browser-independent helpers", () => {
     "automatonEdge",
     "automatonEdgeKey",
     "automatonEdges",
+    "automatonHitTargets",
     "automatonNodes",
     "classMembers",
     "decodeRuns",
     "experimentFor",
+    "focusGraphTarget",
     "gridRows",
     "historyDetail",
     "historyFromKey",
@@ -223,6 +225,7 @@ test("the page exposes only the documented browser-independent helpers", () => {
     "sensitivityFor",
     "stabilityFor",
     "stabilityGrid",
+    "stateCounts",
     "syntheticRows",
   ]);
 });
@@ -369,7 +372,7 @@ test("historyDetail gives an explicit fallback status for an unmapped real histo
   assert.equal(api.historyDetail(null, ["large_cluster"]), null);
 });
 
-test("classMembers and nodeDetail roll up only the selected fold's precomputed rows", () => {
+test("classMembers and nodeDetail use only the selected fold's precomputed artifacts", () => {
   const fold = foldFor();
   assert.deepEqual(
     [...api.classMembers(fold, "E0").map((member) => member.key)],
@@ -380,10 +383,13 @@ test("classMembers and nodeDetail roll up only the selected fold's precomputed r
   const node = api.nodeDetail(fold, "E0");
   assert.equal(node.state, "E0");
   assert.equal(node.memberCount, 1);
-  assert.equal(node.totalSupport, 1211);
   assert.equal(node.dominant, "large_cluster");
-  assert.equal(node.outgoing.length, 1);
-  assert.ok(Math.abs(node.distribution.reduce((sum, row) => sum + row.probability, 0) - 1) < 1e-9);
+  assert.equal(node.distribution.length, 1);
+  assert.deepEqual(
+    [...node.distribution.map((row) => [row.symbol, row.target, row.count, row.probability])],
+    [["large_cluster", "E0", 1208, 1]],
+  );
+  assert.equal("totalSupport" in node, false, "no derived support roll-up is exposed");
 
   const deepFold = foldFor({ k: 3, h: 2, threshold: 0.2, min_count: 2 });
   const multiState = Object.keys(deepFold.mapping).reduce((found, key) => {
@@ -394,12 +400,65 @@ test("classMembers and nodeDetail roll up only the selected fold's precomputed r
   assert.ok(multiState, "the deep configuration must contain a multi-history class");
   const multi = api.nodeDetail(deepFold, multiState);
   assert.ok(multi.memberCount > 1);
-  assert.equal(
-    multi.members.reduce((sum, member) => sum + member.support, 0),
-    multi.totalSupport,
+  assert.deepEqual(
+    [...multi.distribution.map((row) => [row.symbol, row.target, row.count, row.probability])],
+    [...api.automatonEdges(deepFold)
+      .filter((edge) => edge.source === multiState)
+      .map((edge) => [edge.symbol, edge.target, edge.count, edge.probability])],
   );
-  assert.ok(Math.abs(multi.distribution.reduce((sum, row) => sum + row.probability, 0) - 1) < 1e-9);
   assert.equal(api.nodeDetail(deepFold, "E9"), null);
+});
+
+test("every node aggregate is exactly the precomputed automaton outgoing distribution", () => {
+  let checked = 0;
+  let folds = 0;
+  for (const configuration of data.configurations) {
+    for (const fold of configuration.folds) {
+      folds += 1;
+      const nodes = api.automatonNodes(fold);
+      for (const nodeId of nodes) {
+        const node = api.nodeDetail(fold, nodeId);
+        assert.ok(node, `${fold.model}/${fold.material}/${fold.heldOutSeed} ${nodeId}`);
+        const expected = [...api.automatonEdges(fold)
+          .filter((edge) => edge.source === nodeId)
+          .map((edge) => [edge.symbol, edge.target, edge.count, edge.probability])];
+        assert.deepEqual(
+          [...node.distribution.map((row) => [row.symbol, row.target, row.count, row.probability])],
+          expected,
+          `${fold.model}/${fold.material}/${fold.heldOutSeed} ${nodeId}`,
+        );
+        assert.equal(
+          node.dominant,
+          expected.length
+            ? expected.reduce((best, row) => (row[3] > best[3] ? row : best))[0]
+            : null,
+        );
+        checked += 1;
+      }
+    }
+  }
+  assert.equal(folds, 972);
+  assert.ok(checked > 1500, `checked ${checked} node details`);
+});
+
+test("stateCounts selects each predictor's count from the same fold artifacts", () => {
+  let contradictoryFolds = 0;
+  for (const configuration of data.configurations) {
+    for (const fold of configuration.folds) {
+      const counts = api.stateCounts(fold);
+      const markovSources = new Set(fold.markovMatrix.map((row) => row.source));
+      const epsilonClasses = new Set(Object.values(fold.mapping));
+      assert.equal(counts.markov1, markovSources.size);
+      assert.equal(counts.context, Object.keys(fold.mapping).length);
+      assert.equal(counts.epsilon, epsilonClasses.size);
+      if (counts.markov1 !== counts.epsilon) contradictoryFolds += 1;
+    }
+  }
+  assert.ok(
+    contradictoryFolds > 0,
+    "the payload must contain folds whose Markov source count differs from the epsilon class count",
+  );
+  assert.equal(api.stateCounts(null), null);
 });
 
 test("automaton lookups return symbol-labelled edges from the same selected fold", () => {
@@ -628,6 +687,64 @@ test("changing seed or parameters never reuses another fold's mapping", () => {
   );
 });
 
+test("focusGraphTarget restores focus to the re-created graph item", () => {
+  const focused = [];
+  function fake(attributes, children) {
+    return {
+      children: children || [],
+      getAttribute(name) {
+        return attributes[name] === undefined ? null : attributes[name];
+      },
+      focus() {
+        focused.push(attributes["data-node"] || attributes["data-edge"]);
+      },
+    };
+  }
+  const layer = fake({}, [
+    fake({ "data-node": "E0" }),
+    fake({}, [fake({ "data-edge": "E0|large_cluster|E0" })]),
+  ]);
+  assert.equal(
+    api.focusGraphTarget(layer, {
+      type: "edge",
+      value: "E0|large_cluster|E0",
+    }),
+    true,
+  );
+  assert.deepEqual(focused, ["E0|large_cluster|E0"]);
+  focused.length = 0;
+  assert.equal(api.focusGraphTarget(layer, { type: "node", value: "E0" }), true);
+  assert.deepEqual(focused, ["E0"]);
+  assert.equal(api.focusGraphTarget(layer, { type: "node", value: "E9" }), false);
+  assert.equal(api.focusGraphTarget(null, { type: "node", value: "E0" }), false);
+});
+
+test("automaton targets stay at least 44 CSS pixels at every viewport width", () => {
+  for (const width of [0, 288, 320, 375, 640, 704, 1200]) {
+    const targets = api.automatonHitTargets(width);
+    assert.equal(targets.renderedWidth, 704, `${width}px viewport width`);
+    assert.ok(
+      targets.nodeDiameter >= 44,
+      `${width}px viewport: node target ${targets.nodeDiameter}`,
+    );
+    assert.ok(
+      targets.edgeWidth >= 44,
+      `${width}px viewport: edge target ${targets.edgeWidth}`,
+    );
+  }
+  assert.match(html, /class="automaton-scroll"/);
+  const scroll = cssDeclarationsFor(".automaton-scroll");
+  assert.ok(scroll, "an .automaton-scroll rule must exist");
+  assert.equal(scroll["overflow-x"], "auto");
+  const svg = cssDeclarationsFor(".automaton-svg");
+  assert.ok(svg, "an .automaton-svg rule must exist");
+  assert.equal(svg["min-width"], "704px");
+  assert.equal(svg.width, "704px");
+  const hit = cssDeclarationsFor(".edge-hit");
+  assert.ok(hit, "an .edge-hit rule must exist");
+  assert.equal(hit["stroke-width"], "44");
+});
+
 test("linked-view controls and text alternatives are present and native", () => {
   for (const id of [
     "k-select",
@@ -667,6 +784,16 @@ test("linked-view controls and text alternatives are present and native", () => 
   assert.match(html, /separate criteria/i);
   assert.match(html, /does not declare a winner/i);
   assert.match(html, /not used in any real ranking|never pooled with real results/i);
+  assert.match(html, /Aggregate next-symbol distribution/);
+  assert.match(html, /Precomputed class\/state count/);
+  assert.match(html, /distinct Markov-1 matrix source states/);
+  assert.match(html, /focusGraphTarget\(elements\.automatonLayer, focus\)/);
+  assert.match(html, /renderAutomaton\(fold, \{ type: "node"/);
+  assert.match(html, /renderAutomaton\(fold, \{ type: "edge"/);
+  assert.doesNotMatch(
+    html,
+    /aggregateClassDistribution|totalSupport|weighted by their precomputed supports/,
+  );
   assert.doesNotMatch(html, /<input[^>]+id="[^"]*threshold[^"]*"[^>]*type="range"/i);
   assert.doesNotMatch(html, /<input[^>]+type="range"[^>]+id="[^"]*threshold/i);
   assert.doesNotMatch(html, /fitMarkov|groupHistories|group_histories/);
