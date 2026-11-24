@@ -380,7 +380,7 @@
     <div class="card" id="markov-heatmap">
       <h3 id="markov-heatmap-heading">Fold-specific Markov transition heatmap</h3>
       <p class="note">
-        Rows are source histories and columns are target macrostates. Every
+        Rows are current source macrostates and columns are target macrostates. Every
         cell prints its measured count and the precomputed probability, so the
         heatmap never relies on colour alone. Measured zero counts remain zero;
         unavailable values are shown as unavailable.
@@ -389,7 +389,7 @@
            aria-labelledby="markov-svg-title markov-svg-desc">
         <title id="markov-svg-title">Markov-1 transition heatmap</title>
         <desc id="markov-svg-desc">
-          A three-by-three grid of source histories and target macrostates.
+          A three-by-three grid of current source macrostates and target macrostates.
           Each cell shows a measured transition count and its precomputed
           probability. The text table below repeats every value.
         </desc>
@@ -1957,7 +1957,7 @@
       elements.markovTitle.textContent =
         "Markov-1 transition heatmap for held-out seed " + fold.heldOutSeed;
       elements.markovDesc.textContent =
-        "Rows are source histories and columns are target macrostates for the fold trained without seed " +
+        "Rows are current source macrostates and columns are target macrostates for the fold trained without seed " +
         fold.heldOutSeed +
         ". Each cell prints its measured count and precomputed probability. The text table below repeats every value.";
     }
@@ -1973,7 +1973,7 @@
       table.appendChild(caption);
       var head = document.createElement("thead");
       var headRow = document.createElement("tr");
-      ["Source history", "Target macrostate", "Count", "Probability"].forEach(
+      ["Source macrostate", "Target macrostate", "Count", "Probability"].forEach(
         function (label) {
           var cell = document.createElement("th");
           cell.scope = "col";
@@ -2158,7 +2158,7 @@
         states.length +
         " ε-" +
         (states.length === 1 ? "class" : "classes") +
-        ". Every linked view below uses this same fold.";
+        ". The fold-specific history, future, score, and automaton views below use this same fold; the grid views vary the configuration parameters and draw on their own precomputed folds.";
     }
 
     function renderHistoryDetail(fold, history) {
@@ -2529,7 +2529,7 @@
         makeElement(
           "p",
           "note",
-          "Aggregate next-symbol distribution from the fold's precomputed automaton outgoing edges. For h=1 this is exactly the class distribution; member-level h-step future distributions remain in the history views above.",
+          "Aggregate next-symbol distribution over the fold's retained automaton transitions out of this class. It counts only transitions whose updated history is retained, so it can differ from the class's raw future distribution when the updated history is unmapped; member-level h-step future distributions remain in the history views above.",
         ),
       );
       var distributionTable = makeElement("table");

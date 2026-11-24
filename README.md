@@ -729,7 +729,8 @@ accumulate enough training-fold evidence to connect the retained classes.
 
 ![Team 3: primary ε-class automaton](team3_epsilon_machine/figures/primary_automaton.png)
 
-The primary automaton is three disconnected self-loops. Node labels are
+The primary-automaton figure shows the richest fold (`vdw_only`/`fatty_acid`,
+held-out seed 1), which is three disconnected self-loops. Node labels are
 precomputed E-classes; each edge emits the state's own persistent macrostate.
 The figure is descriptive of this sparse sample, not a physical attractor or
 causal-state diagram.
@@ -782,7 +783,7 @@ Further detail: [Team 3 technical README](team3_epsilon_machine/README.md),
 
 ### Quick start with the existing environment
 
-The project uses Python 3.12 and the same small scientific stack for both teams: NumPy, pandas, Matplotlib, NetworkX, Jupyter/nbconvert, and pytest. To recreate the Team-1 environment:
+The project uses Python 3.12 and the same small scientific stack for all three teams: NumPy, pandas, Matplotlib, NetworkX, Jupyter/nbconvert, and pytest. To recreate the Team-1 environment:
 
 ```bash
 cd team1_forces

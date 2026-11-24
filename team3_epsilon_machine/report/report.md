@@ -10,8 +10,8 @@ under leave-one-seed-out evaluation.
 The honest headline is a **null result for higher-order structure**: the data
 contain only **22 within-run state changes across 18,000 frames**, so every
 history is essentially its own self-persistent macrostate. The fitted machine
-collapses to a handful of **disconnected self-loops** — one per macrostate —
-with **no cross-transitions**. There is **no measurable predictive gain over
+collapses to **one to three disconnected self-loops** — one per retained
+macrostate — with **no cross-transitions in the primary configuration**. There is **no measurable predictive gain over
 Markov-1**, and **no compression** of histories into shared causal classes at
 the primary support filter (`min_count=5`); compression appears only at the
 most permissive filter (`min_count=2`, §3.4). The second-order synthetic
@@ -141,9 +141,14 @@ disconnected self-loops:
 | E2 | `loose_four_cluster·loose_four_cluster` | 10 | `loose_four_cluster` 90.0 % |
 
 Each state has exactly one self-loop with probability 1.0 (the emitted symbol is
-the state's own persistent macrostate). **No cross-state edge is observed in
-any fold** — the 22 changes across 18,000 frames never accumulate enough
-evidence within a two-seed training fold to form a connecting transition.
+the state's own persistent macrostate). **In the primary configuration no
+cross-state edge is observed in any fold** — the 22 changes across 18,000 frames
+never accumulate enough evidence within a two-seed training fold to form a
+connecting transition. This primary result does not extend to the full
+sensitivity grid: across the 54 configurations the grid contains **636 non-self
+automaton edges**, concentrated at `min_count=2` (324 edges; for `k≥2`, all 168
+non-self edges occur at `min_count=2`). The remaining 312 non-self edges are
+`k=1` transitions, which occur at every support filter.
 
 ### 3.4 Sensitivity and stability
 
@@ -220,9 +225,9 @@ possible contributors.
    three Team-2 macrostates (`large_cluster`, `tetra_like`,
    `loose_four_cluster`): each class *is* a persistent cluster identity. There
    is **no evidence** for attractor basins, reorganization paths, or
-   latent causal roles — no cross-state transition is observed. With 22
-   changes, the data cannot distinguish "persistent attractor" from "rare
-   noise".
+   latent causal roles — in the primary configuration no cross-state
+   transition is observed. With 22 changes, the data cannot distinguish
+   "persistent attractor" from "rare noise".
 
 6. **In what sense is the result an ε-machine, and in what sense only an
    approximation?**
@@ -249,7 +254,10 @@ possible contributors.
   limited to the most permissive support filter.
 - **H2 (predictive value) — not supported.** No log-loss improvement over
   Markov-1; accuracy, coverage, fallback rates, and per-seed variation are
-  reported alongside and show no separation.
+  reported alongside and show no separation. Across the 18 primary folds,
+  ε per-fold log loss ranges `0.0005–0.1153` nats, accuracy and mapped coverage
+  range `0.985–1.000`, and fallback rate ranges `0–1.50 %` (per-seed values are
+  in `model_comparison.csv` and the page's seed table).
 - **H3 (interpretation) — partially supported.** Classes correspond
   descriptively to the three macrostates, but there is no evidence of causal
   roles or attractor basins; interpretation is limited to naming the
@@ -261,8 +269,8 @@ possible contributors.
 
 The strongest limitation is stated up front and must not be hidden: **18,000
 frames contain only 22 state changes**, so no multi-state machine is required
-where the data do not support one. The machine is three (or one) disconnected
-self-loops. Additional limitations: three seeds preclude significance testing;
+where the data do not support one. The machine is one to three disconnected
+self-loops, one per retained macrostate. Additional limitations: three seeds preclude significance testing;
 `h` only reaches 2; the greedy grouping is order-dependent by design; and the
 additive smoothing and `min_count` filter are pragmatic choices that shrink
 toward persistence. The report deliberately separates observation,
@@ -293,7 +301,10 @@ Notebooks (`notebooks/`): `01_markov_baseline.ipynb`,
 
 A review found one critical artifact inconsistency and several important
 figure/notebook/test/report issues. All were fixed from a single code version,
-and every derived artifact was regenerated from that version.
+and every derived artifact was regenerated from that version. Test counts and
+test names in this section are historical records of the review round in which
+they were written; the current verification is **131 Python tests and 32 Node
+tests** (see §8.4 for current commands).
 
 ### 8.1 Critical — `class_count` counted histories, not states
 
@@ -354,7 +365,7 @@ Report corrections: compression does occur at `min_count=2` (12 of 18 folds, for
 
 ```bash
 .venv/bin/python -m pytest -q
-# 115 passed in 21.25s
+# historical at this review round: 115 passed (current suite: 131 Python, 32 Node)
 
 .venv/bin/jupyter nbconvert --to notebook --execute --inplace \
   --ExecutePreprocessor.timeout=3600 notebooks/0*.ipynb
@@ -388,7 +399,8 @@ a single self-loop and asserts the `FancyArrowPatch` path has nonzero extent
 (`> 1e-6`); this fails on the zero-length geometry and passes only with the fix.
 `test_self_loop_geometry_is_nonzero_and_label_is_offset` pins that the geometry
 helper returns distinct start/end points and an externally placed label.
-(These are the two new tests; the suite grew 115 → 117.)
+(These are the two new tests added in that round; the suite grew 115 → 117
+then. The current suite is 131 Python and 32 Node tests.)
 
 **Report alignment.** Regenerating the figure surfaced that the illustrative
 "richest fold" resolves deterministically to `vdw_only`/`fatty_acid`, seed 1
@@ -399,7 +411,7 @@ and support table were updated to match the actual figure.
 **Verification.**
 ```bash
 .venv/bin/python -m pytest -q
-# 117 passed in 21.28s
+# historical at this review round: 117 passed (current suite: 131 Python)
 
 .venv/bin/jupyter nbconvert --to notebook --execute --inplace \
   --ExecutePreprocessor.timeout=3600 notebooks/0*.ipynb

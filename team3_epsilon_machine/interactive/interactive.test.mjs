@@ -799,6 +799,17 @@ test("linked-view controls and text alternatives are present and native", () => 
   assert.match(html, /does not declare a winner/i);
   assert.match(html, /not used in any real ranking|never pooled with real results/i);
   assert.match(html, /Aggregate next-symbol distribution/);
+  assert.match(html, /only transitions whose updated history is retained/i);
+  assert.doesNotMatch(html, /exactly the class distribution/i);
+  assert.match(html, /current source macrostates/i);
+  assert.match(html, /Source macrostate/);
+  assert.doesNotMatch(html, /source histories/i);
+  assert.doesNotMatch(html, /Source history/);
+  assert.match(
+    html,
+    /fold-specific history, future, score, and automaton views below use this same fold; the grid views vary the configuration parameters/i,
+  );
+  assert.doesNotMatch(html, /Every linked view below uses this same fold/i);
   assert.match(html, /Precomputed class\/state count/);
   assert.match(html, /distinct Markov-1 matrix source states/);
   assert.match(html, /focusGraphTarget\(elements\.automatonLayer, focus\)/);
