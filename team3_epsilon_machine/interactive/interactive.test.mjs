@@ -202,11 +202,28 @@ test("the page exposes only the documented browser-independent helpers", () => {
   assert.equal(typeof api.metricText, "function");
   assert.equal(typeof api.initPage, "function");
   assert.deepEqual(Object.keys(api).sort(), [
+    "automatonEdge",
+    "automatonEdgeKey",
+    "automatonEdges",
+    "automatonNodes",
+    "classMembers",
     "decodeRuns",
     "experimentFor",
+    "gridRows",
+    "historyDetail",
+    "historyFromKey",
+    "historyKey",
+    "historyLabel",
     "initPage",
     "metricText",
+    "nodeDetail",
     "runsForSelection",
+    "scoreFor",
+    "seedEvaluation",
+    "sensitivityFor",
+    "stabilityFor",
+    "stabilityGrid",
+    "syntheticRows",
   ]);
 });
 
@@ -278,6 +295,399 @@ test("disclosure summary controls receive an effective 44 px target", () => {
     flexTarget || padding > 0,
     "summary must add vertical alignment or padding inside its 44px target",
   );
+});
+
+const primarySelection = Object.freeze({
+  model: "cl_retarded",
+  material: "fatty_acid",
+  seed: 0,
+  k: 2,
+  h: 1,
+  threshold: 0.1,
+  min_count: 5,
+});
+
+function foldFor(overrides) {
+  const experiment = api.experimentFor(data, {
+    ...primarySelection,
+    ...(overrides || {}),
+  });
+  assert.ok(experiment, "the requested fold must exist in the payload");
+  return experiment.fold;
+}
+
+test("history helpers key, decode, and label a k-history", () => {
+  assert.equal(
+    api.historyKey(["large_cluster", "tetra_like"]),
+    "large_cluster|tetra_like",
+  );
+  assert.equal(api.historyKey([]), null);
+  assert.equal(api.historyKey(null), null);
+  assert.deepEqual([...api.historyFromKey("large_cluster|tetra_like")], [
+    "large_cluster",
+    "tetra_like",
+  ]);
+  assert.equal(api.historyFromKey(null), null);
+  assert.equal(
+    api.historyLabel(["large_cluster", "loose_four_cluster"]),
+    "Large cluster → Loose four-cluster",
+  );
+  assert.equal(api.historyLabel([]), "Unavailable");
+});
+
+test("historyDetail reveals the exact mapped class and precomputed future distribution", () => {
+  const fold = foldFor();
+  const detail = api.historyDetail(fold, ["large_cluster", "large_cluster"]);
+  assert.equal(detail.key, "large_cluster|large_cluster");
+  assert.equal(detail.mapped, true);
+  assert.equal(detail.state, "E0");
+  assert.equal(detail.support, 1211);
+  assert.equal(detail.status, "mapped");
+  assert.equal(detail.distribution.length, 3);
+  assert.equal(detail.dominant, "large_cluster");
+  assert.ok(
+    Math.abs(detail.dominantProbability - 0.9975227085053675) < 1e-12,
+  );
+  assert.match(detail.statusText, /E0/);
+  assert.doesNotMatch(detail.statusText, /fallback/i);
+  assert.deepEqual(
+    [...detail.distribution.map((row) => row.future.join("|"))],
+    ["large_cluster", "tetra_like", "loose_four_cluster"],
+  );
+});
+
+test("historyDetail gives an explicit fallback status for an unmapped real history", () => {
+  const detail = api.historyDetail(foldFor(), ["large_cluster", "tetra_like"]);
+  assert.equal(detail.mapped, false);
+  assert.equal(detail.state, null);
+  assert.equal(detail.support, null);
+  assert.equal(detail.distribution.length, 0);
+  assert.equal(detail.status, "fallback");
+  assert.match(detail.statusText, /not a retained history/i);
+  assert.match(detail.statusText, /support threshold/i);
+  assert.match(detail.statusText, /fallback/i);
+  assert.equal(api.historyDetail(null, ["large_cluster"]), null);
+});
+
+test("classMembers and nodeDetail roll up only the selected fold's precomputed rows", () => {
+  const fold = foldFor();
+  assert.deepEqual(
+    [...api.classMembers(fold, "E0").map((member) => member.key)],
+    ["large_cluster|large_cluster"],
+  );
+  assert.equal(api.classMembers(fold, "E9").length, 0);
+
+  const node = api.nodeDetail(fold, "E0");
+  assert.equal(node.state, "E0");
+  assert.equal(node.memberCount, 1);
+  assert.equal(node.totalSupport, 1211);
+  assert.equal(node.dominant, "large_cluster");
+  assert.equal(node.outgoing.length, 1);
+  assert.ok(Math.abs(node.distribution.reduce((sum, row) => sum + row.probability, 0) - 1) < 1e-9);
+
+  const deepFold = foldFor({ k: 3, h: 2, threshold: 0.2, min_count: 2 });
+  const multiState = Object.keys(deepFold.mapping).reduce((found, key) => {
+    if (found) return found;
+    const state = deepFold.mapping[key];
+    return api.classMembers(deepFold, state).length > 1 ? state : null;
+  }, null);
+  assert.ok(multiState, "the deep configuration must contain a multi-history class");
+  const multi = api.nodeDetail(deepFold, multiState);
+  assert.ok(multi.memberCount > 1);
+  assert.equal(
+    multi.members.reduce((sum, member) => sum + member.support, 0),
+    multi.totalSupport,
+  );
+  assert.ok(Math.abs(multi.distribution.reduce((sum, row) => sum + row.probability, 0) - 1) < 1e-9);
+  assert.equal(api.nodeDetail(deepFold, "E9"), null);
+});
+
+test("automaton lookups return symbol-labelled edges from the same selected fold", () => {
+  const fold = foldFor();
+  assert.deepEqual([...api.automatonNodes(fold)], ["E0", "E1", "E2"]);
+  assert.equal(api.automatonEdges(fold).length, 3);
+  const edge = api.automatonEdge(fold, "E0", "large_cluster", "E0");
+  assert.equal(edge.count, 1208);
+  assert.equal(edge.probability, 1);
+  assert.equal(api.automatonEdge(fold, "E0", "tetra_like", "E0"), null);
+  assert.deepEqual(api.automatonEdge(fold, "E0", "large_cluster"), edge);
+  assert.equal(api.automatonEdgeKey(edge), "E0|large_cluster|E0");
+  assert.equal(api.automatonEdge(null, "E0", "large_cluster", "E0"), null);
+  assert.equal(api.automatonNodes(null).length, 0);
+
+  const deepFold = foldFor({ k: 3, h: 2, threshold: 0.2, min_count: 2 });
+  const nonSelf = api.automatonEdges(deepFold).find(
+    (candidate) => candidate.source !== candidate.target,
+  );
+  assert.ok(nonSelf, "the deep fold must contain a non-self transition");
+  assert.deepEqual(
+    api.automatonEdge(deepFold, nonSelf.source, nonSelf.symbol, nonSelf.target),
+    nonSelf,
+  );
+});
+
+test("one-state machines expose a single self-loop and one member history", () => {
+  const experiment = api.experimentFor(data, {
+    model: "dlvo_classic",
+    material: "PMBC",
+    seed: 0,
+    k: 1,
+    h: 1,
+    threshold: 0.05,
+    min_count: 2,
+  });
+  assert.ok(experiment);
+  const fold = experiment.fold;
+  assert.equal(api.automatonNodes(fold).length, 1);
+  assert.equal(fold.automaton.length, 1);
+  assert.equal(fold.automaton[0].source, fold.automaton[0].target);
+  const key = Object.keys(fold.mapping)[0];
+  const detail = api.historyDetail(fold, api.historyFromKey(key));
+  assert.equal(detail.state, fold.mapping[key]);
+  const node = api.nodeDetail(fold, detail.state);
+  assert.equal(node.memberCount, 1);
+  assert.equal(node.outgoing.length, 1);
+  assert.equal(node.outgoing[0].source, node.outgoing[0].target);
+});
+
+test("scores and stability keep measured zero distinct from unavailable evidence", () => {
+  const fold = foldFor();
+  const markov = api.scoreFor(fold, "markov1");
+  assert.equal(markov.fallbackRate, 0);
+  assert.equal(api.metricText(markov.fallbackRate), "0.000");
+  assert.equal(api.scoreFor(fold, "global"), null);
+  assert.equal(api.scoreFor(null, "markov1"), null);
+
+  const stability = api.stabilityFor(data, primarySelection, "0-1");
+  assert.ok(stability);
+  assert.equal(stability.jaccard, null);
+  assert.equal(api.metricText(stability.jaccard), "Unavailable");
+  assert.equal(api.stabilityFor(data, { ...primarySelection, k: 9 }, "0-1"), null);
+  assert.equal(api.stabilityFor(data, primarySelection, "0-999"), null);
+
+  assert.equal(
+    api.sensitivityFor(data, { ...primarySelection, predictor: "epsilon" })
+      .classCount,
+    3,
+  );
+  assert.equal(
+    api.sensitivityFor(data, { ...primarySelection, predictor: "epsilon", seed: 999 }),
+    null,
+  );
+});
+
+test("seedEvaluation matches every per-seed score, class count, and automaton", () => {
+  const rows = api.seedEvaluation(data, primarySelection);
+  assert.deepEqual([...rows.map((row) => row.seed)], [0, 1, 42]);
+  for (const row of rows) {
+    assert.equal(row.available, true);
+    const experiment = api.experimentFor(data, {
+      ...primarySelection,
+      seed: row.seed,
+    });
+    assert.ok(experiment);
+    const epsilonScore = api.scoreFor(experiment.fold, "epsilon");
+    assert.equal(row.scores.epsilon.logLoss, epsilonScore.logLoss);
+    assert.equal(row.scores.markov1.logLoss, api.scoreFor(experiment.fold, "markov1").logLoss);
+    assert.equal(row.automatonEdges, experiment.fold.automaton.length);
+    assert.equal(
+      row.classCount,
+      api.sensitivityFor(data, {
+        ...primarySelection,
+        seed: row.seed,
+        predictor: "epsilon",
+      }).classCount,
+    );
+  }
+  assert.notEqual(rows[0].scores.epsilon.logLoss, rows[2].scores.epsilon.logLoss);
+
+  const missing = api.seedEvaluation(data, { ...primarySelection, k: 9 });
+  assert.equal(missing.length, 3);
+  assert.ok(
+    missing.every(
+      (row) =>
+        row.available === false &&
+        row.scores.epsilon === null &&
+        row.classCount === null,
+    ),
+  );
+});
+
+test("gridRows and stabilityGrid cover the exact precomputed grid only", () => {
+  const grid = api.gridRows(data, { ...primarySelection, predictor: "epsilon" });
+  assert.equal(grid.length, 54);
+  assert.ok(
+    grid.every(
+      (row) =>
+        row.model === primarySelection.model &&
+        row.material === primarySelection.material &&
+        row.heldOutSeed === primarySelection.seed &&
+        row.predictor === "epsilon",
+    ),
+  );
+  assert.deepEqual([...new Set(grid.map((row) => row.k))].sort((a, b) => a - b), [1, 2, 3]);
+  assert.deepEqual([...new Set(grid.map((row) => row.h))].sort((a, b) => a - b), [1, 2]);
+  assert.deepEqual(
+    [...new Set(grid.map((row) => row.threshold))].sort((a, b) => a - b),
+    [0.05, 0.1, 0.2],
+  );
+  assert.deepEqual(
+    [...new Set(grid.map((row) => row.minCount))].sort((a, b) => a - b),
+    [2, 5, 10],
+  );
+  for (const row of grid) {
+    const experiment = api.experimentFor(data, {
+      ...primarySelection,
+      k: row.k,
+      h: row.h,
+      threshold: row.threshold,
+      min_count: row.minCount,
+    });
+    const states = new Set(Object.values(experiment.fold.mapping));
+    assert.equal(row.classCount, states.size);
+    assert.equal(row.retainedHistories, Object.keys(experiment.fold.mapping).length);
+  }
+  assert.equal(
+    api.gridRows(data, { ...primarySelection, model: "not_a_model", predictor: "epsilon" }).length,
+    0,
+  );
+
+  const stability = api.stabilityGrid(data, {
+    ...primarySelection,
+    pair: "0-1",
+  });
+  assert.equal(stability.length, 54);
+  assert.ok(
+    stability.every(
+      (row) =>
+        row.pair === "0-1" &&
+        row.model === primarySelection.model &&
+        row.material === primarySelection.material,
+    ),
+  );
+  assert.ok(stability.some((row) => row.jaccard === null));
+  assert.ok(
+    stability.every(
+      (row) => row.jaccard === null || typeof row.jaccard === "number",
+    ),
+  );
+  assert.equal(
+    api.stabilityGrid(data, { ...primarySelection, pair: "0-999" }).length,
+    0,
+  );
+});
+
+test("synthetic rows stay separate from real sensitivity rankings", () => {
+  const synthetic = api.syntheticRows(data);
+  assert.equal(synthetic.length, 27);
+  assert.ok(synthetic.every((row) => row.model === "synthetic"));
+  assert.equal(api.syntheticRows(data, "second_order").length, 9);
+  assert.deepEqual(api.syntheticRows(data, "not_a_control"), []);
+  assert.equal(api.syntheticRows(null).length, 0);
+
+  const real = api.gridRows(data, { ...primarySelection, predictor: "epsilon" });
+  assert.equal(real.length, 54);
+  assert.ok(real.every((row) => row.model !== "synthetic"));
+  assert.equal(
+    api.sensitivityFor(data, {
+      ...primarySelection,
+      model: "synthetic",
+      material: "constant",
+      predictor: "epsilon",
+    }),
+    null,
+  );
+});
+
+test("changing seed or parameters never reuses another fold's mapping", () => {
+  const fold0 = foldFor();
+  const fold1 = foldFor({ seed: 1 });
+  const foldK1 = foldFor({ k: 1, h: 1 });
+  const key2 = "large_cluster|large_cluster";
+  const key1 = "large_cluster";
+
+  assert.equal(api.historyDetail(fold0, api.historyFromKey(key2)).state, fold0.mapping[key2]);
+  assert.equal(api.historyDetail(fold1, api.historyFromKey(key2)).state, fold1.mapping[key2]);
+  assert.equal(api.historyDetail(foldK1, api.historyFromKey(key1)).state, foldK1.mapping[key1]);
+
+  const k1Context = foldK1.contexts.find(
+    (row) => api.historyKey(row.history) === key1,
+  );
+  assert.ok(k1Context);
+  assert.equal(
+    api.historyDetail(foldK1, api.historyFromKey(key1)).support,
+    k1Context.support,
+  );
+  assert.ok(
+    api.classMembers(fold0, "E0").every((member) => member.key.split("|").length === 2),
+  );
+  assert.ok(
+    api.classMembers(foldK1, foldK1.mapping[key1]).every(
+      (member) => member.key.split("|").length === 1,
+    ),
+  );
+});
+
+test("linked-view controls and text alternatives are present and native", () => {
+  for (const id of [
+    "k-select",
+    "h-select",
+    "threshold-select",
+    "min-count-select",
+    "node-select",
+    "edge-select",
+    "grid-predictor-select",
+    "stability-pair-select",
+  ]) {
+    assert.match(html, new RegExp(`<select[^>]+id="${id}"`), `${id} select`);
+    assert.match(html, new RegExp(`<label[^>]+for="${id}"`), `${id} label`);
+  }
+  for (const id of [
+    "configuration-summary",
+    "history-detail",
+    "future-bars",
+    "history-support",
+    "distance-heatmap",
+    "automaton-svg",
+    "automaton-svg-title",
+    "automaton-svg-desc",
+    "node-detail",
+    "edge-detail",
+    "automaton-table",
+    "score-table",
+    "seed-table",
+    "class-grid",
+    "score-grid",
+    "stability-grid",
+    "synthetic-table",
+  ]) {
+    assert.match(html, new RegExp(`id="${id}"`), `${id} view`);
+  }
+  assert.match(html, /id="automaton-svg"[^>]*role="img"/);
+  assert.match(html, /separate criteria/i);
+  assert.match(html, /does not declare a winner/i);
+  assert.match(html, /not used in any real ranking|never pooled with real results/i);
+  assert.doesNotMatch(html, /<input[^>]+id="[^"]*threshold[^"]*"[^>]*type="range"/i);
+  assert.doesNotMatch(html, /<input[^>]+type="range"[^>]+id="[^"]*threshold/i);
+  assert.doesNotMatch(html, /fitMarkov|groupHistories|group_histories/);
+});
+
+test("the configuration selectors expose the exact precomputed values", () => {
+  const expectations = {
+    "k-select": ["1", "2", "3"],
+    "h-select": ["1", "2"],
+    "threshold-select": ["0.05", "0.1", "0.2"],
+    "min-count-select": ["2", "5", "10"],
+  };
+  for (const [id, values] of Object.entries(expectations)) {
+    const block = html.match(
+      new RegExp(`<select[^>]+id="${id}"[\\s\\S]*?</select>`),
+    );
+    assert.ok(block, `${id} select block`);
+    for (const value of values) {
+      assert.match(block[0], new RegExp(`value="${value}"`), `${id} ${value}`);
+    }
+  }
 });
 
 test("the default selection is a transition-containing fatty-acid run", () => {
