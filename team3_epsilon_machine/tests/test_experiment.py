@@ -27,7 +27,7 @@ from src.pipeline import (
     stability_summary,
     synthetic_controls,
 )
-from src.visualization import plot_automaton
+from src.visualization import automaton_graph, plot_automaton
 
 TEAM_ROOT = Path(__file__).resolve().parents[1]
 REAL_CSV = (
@@ -151,6 +151,90 @@ def test_source_counts_partition_every_prediction(real_frame):
     assert (source_total == comparison["n"]).all()
 
 
+def test_predictions_target_exact_eligible_indices_and_symbols():
+    # Two constant-A training seeds; the held-out sequence is [A, A, B, C].
+    # Eligible indices are exactly range(2, 4) = [2, 3], targeting seq[2]=B and
+    # seq[3]=C.  Both B and C are absent from training, so this also pins finite
+    # log loss for a *retained* history (A, A) whose held-out next symbol (B)
+    # was never seen as a future of that history during training.
+    frame = _frame(
+        [
+            ("t_s0", 0, "m", "mat", [A, A, B, C]),
+            ("t_s1", 1, "m", "mat", [A] * 4),
+            ("t_s42", 42, "m", "mat", [A] * 4),
+        ]
+    )
+    comparison = run_experiment(frame, k=2, h=1, min_count=1)["model_comparison"]
+    fold = comparison[comparison["held_out_seed"] == 0]
+
+    assert (fold["n"] == 2).all()  # exactly indices [2, 3]
+
+    markov = fold[fold["predictor"] == "markov1"].iloc[0]
+    context = fold[fold["predictor"] == "context"].iloc[0]
+    epsilon = fold[fold["predictor"] == "epsilon"].iloc[0]
+
+    # Markov-1: index 2 uses the smoothed A row {A: 6.5/7.5, B: 0.5/7.5, ...};
+    # index 3 uses the global fallback {B: 0.5/9.5, C: 0.5/9.5, ...} because the
+    # current symbol B has no outgoing row.
+    expected_markov = (-math.log(0.5 / 7.5) - math.log(0.5 / 9.5)) / 2
+    assert markov["log_loss"] == pytest.approx(expected_markov)
+    assert markov["source_markov1"] == 1
+    assert markov["source_global"] == 1
+    assert markov["source_context"] == 0
+    assert markov["source_epsilon"] == 0
+
+    # Context/ε hit the retained (A, A) history at index 2 (support 4, future
+    # A), so P(B) = 0.5 / 5.5; the (A, B) history at index 3 is unmapped, so it
+    # falls back to global.
+    expected_context = (-math.log(0.5 / 5.5) - math.log(0.5 / 9.5)) / 2
+    assert context["log_loss"] == pytest.approx(expected_context)
+    assert context["source_context"] == 1
+    assert context["source_global"] == 1
+    assert context["source_markov1"] == 0
+    assert context["source_epsilon"] == 0
+    assert epsilon["log_loss"] == pytest.approx(expected_context)
+    assert epsilon["source_epsilon"] == 1
+    assert epsilon["source_global"] == 1
+    assert epsilon["source_markov1"] == 0
+    assert epsilon["source_context"] == 0
+
+    for predictor in (markov, context, epsilon):
+        assert math.isfinite(predictor["log_loss"])
+
+
+def test_class_count_is_distinct_states_not_mapped_histories(real_frame):
+    # At threshold=0.05, min_count=2 some histories merge into a shared state,
+    # so class_count (distinct states) must be <= retained_histories (mapped
+    # histories), and compression must actually occur somewhere.
+    result = run_experiment(real_frame, k=2, h=1, threshold=0.05, min_count=2)
+    comparison = result["model_comparison"]
+    mapping = result["history_state_mapping"]
+
+    for (model, material, seed), group in mapping.groupby(
+        ["model_type", "material_type", "held_out_seed"]
+    ):
+        row = comparison[
+            (comparison["model_type"] == model)
+            & (comparison["material_type"] == material)
+            & (comparison["held_out_seed"] == seed)
+            & (comparison["predictor"] == "epsilon")
+        ]
+        assert row["class_count"].iloc[0] == group["state"].nunique()
+        assert row["retained_histories"].iloc[0] == len(group)
+
+    eps = comparison[comparison["predictor"] == "epsilon"]
+    assert (eps["class_count"] < eps["retained_histories"]).any()
+
+
+def test_run_experiment_is_reproducible(real_frame):
+    first = run_experiment(real_frame)
+    second = run_experiment(real_frame)
+
+    assert set(first) == set(second)
+    for name in first:
+        pd.testing.assert_frame_equal(first[name], second[name])
+
+
 def test_held_out_seed_is_excluded_from_fitting():
     # Seed 0 carries a distinctive (A, B) history; seeds 1 and 42 are constant
     # and do not contain it.
@@ -263,19 +347,27 @@ def test_stability_is_reported_only_when_available(real_frame):
 # --------------------------------------------------------------------------
 
 
-def test_plot_automaton_returns_a_figure_and_filters_by_min_probability():
+def test_automaton_graph_preserves_parallel_transitions_and_filters():
     transitions = pd.DataFrame(
         [
-            {"source": "E0", "symbol": A, "target": "E0", "count": 10, "probability": 1.0},
-            {"source": "E0", "symbol": B, "target": "E1", "count": 1, "probability": 0.09},
+            {"source": "E0", "symbol": A, "target": "E1", "count": 5, "probability": 0.5},
+            {"source": "E0", "symbol": B, "target": "E1", "count": 5, "probability": 0.5},
+            {"source": "E0", "symbol": C, "target": "E2", "count": 1, "probability": 0.09},
         ]
     )
 
-    fig = plot_automaton(transitions)
-    assert isinstance(fig, Figure)
+    graph = automaton_graph(transitions)
+    # Two distinct symbols on the same source/target pair stay separate.
+    assert graph.number_of_edges("E0", "E1") == 2
+    symbols = sorted(data["symbol"] for data in graph["E0"]["E1"].values())
+    assert symbols == [A, B]
 
-    fig_filtered = plot_automaton(transitions, min_prob=0.1)
-    assert isinstance(fig_filtered, Figure)
+    filtered = automaton_graph(transitions, min_prob=0.1)
+    assert filtered.number_of_edges("E0", "E1") == 2
+    assert filtered.number_of_edges("E0", "E2") == 0
+
+    # The drawn figure is a valid Figure and draws the parallel edges.
+    assert isinstance(plot_automaton(transitions), Figure)
 
 
 def test_plot_automaton_handles_an_empty_automaton():

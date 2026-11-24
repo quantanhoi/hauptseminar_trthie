@@ -569,7 +569,7 @@ def _evaluate_fold(
     result: dict = {
         "n": n,
         "mapped": mapped,
-        "class_count": len(fit["mapping"]),
+        "class_count": len(fit["groups"]),
         "retained_histories": len(fit["distributions"]),
         "mapped_coverage": mapped / n if n else None,
     }

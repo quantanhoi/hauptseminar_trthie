@@ -12,10 +12,12 @@ contain only **22 within-run state changes across 18,000 frames**, so every
 history is essentially its own self-persistent macrostate. The fitted machine
 collapses to a handful of **disconnected self-loops** — one per macrostate —
 with **no cross-transitions**. There is **no measurable predictive gain over
-Markov-1**, and **no compression** of histories into shared causal classes.
-The second-order synthetic control confirms the pipeline *does* recover
-higher-order structure when it is present, so the null result is a property of
-the data, not of the method.
+Markov-1**, and **no compression** of histories into shared causal classes at
+the primary support filter (`min_count=5`); compression appears only at the
+most permissive filter (`min_count=2`, §3.4). The second-order synthetic
+control confirms the pipeline *does* recover one specific higher-order process
+when it is present, but sparsity, the support filter, and other method choices
+remain possible contributors to the real-data null result.
 
 We call the result an **ε-machine approximation**, never an exact ε-machine.
 
@@ -121,9 +123,11 @@ fell back to Markov-1 on 20, and to global on 23.
 | 2           | 8 |
 | 3           | 4 (fatty-acid `vdw_only`/`cl_retarded`) |
 
-**Retained-history count equals class count in every fold**: no two histories
-were ever merged. The ε-machine therefore performs **no compression** — each
-retained history is its own class.
+**At the primary configuration no compression occurs**: retained-history count
+equals class count in every fold, so each retained history is its own class
+(the six constant `dlvo_classic` folds collapse to one state). Across the grid
+this is specific to `min_count≥5`: at `min_count=2` (§3.4) some low-support
+histories do merge into shared classes.
 
 ### 3.3 The primary automaton
 
@@ -147,16 +151,21 @@ evidence within a two-seed training fold to form a connecting transition.
   the maximum `|context − Markov-1|` log-loss gap anywhere in the grid is
   **0.0013 nats** (ε: `4e-5`), i.e. no configuration yields a meaningful
   predictive gain.
-- Class count ranges 1–7 across the grid; the 7-state extremes occur only at
-  `k=3, min_count=2` where low-support histories fragment into singleton
-  states.
+- Class count (distinct ε-states) ranges **1–3** across the grid; retained
+  histories range **1–7** (the high retained-history counts are low-support
+  fragments at `k=3, min_count=2`). Compression — histories merged into a
+  shared state — occurs **only at `min_count=2`**, in 12 of the 18 folds (all
+  non-constant runs) for `k=2,3`; `k=1` and `min_count∈{5,10}` never merge.
 - Degenerate outcomes are recorded explicitly: 324 of 972 grid folds are
   one-state, none are no-mapped-history.
 - Co-membership stability (leave-one-seed-out Jaccard over shared history
-  pairs): every available value is **1.0**. Available values by `k`:
-  `k=1 → 0` (all histories singleton, no pair joined), `k=2 → 72`,
-  `k=3 → 72` of 972 fold-pairs. The perfect stability reflects trivial
-  singleton classes, not a recovered invariant structure.
+  pairs): every available value is **1.0**. Available values are confined to
+  `min_count=2` (144 of 972 fold-pairs), where merged pairs exist; at
+  `min_count∈{5,10}` no pair is joined so the Jaccard is unavailable (not
+  zero). Available values by `k`: `k=1 → 0`, `k=2 → 72`, `k=3 → 72`. The
+  Jaccard of 1.0 means the same histories land in the same classes across all
+  three held-out folds — the grouping is stable where it is non-trivial — but
+  that stability is only exercised at the most permissive support filter.
 
 ### 3.5 Synthetic controls (separate from real findings)
 
@@ -170,24 +179,29 @@ The second-order control (where `X_t = X_{t-2} ⊕ X_{t-1}` makes the first-orde
 conditional uniform but the second-order conditional deterministic) is
 recovered by context and ε (log loss ≈ 0) while Markov-1 cannot (log loss
 0.463 nats ≈ ln 2 over two-thirds of positions). This pins that the pipeline
-detects higher-order structure when it exists — confirming the real-data null
-result is a data property.
+can recover *this* higher-order structure when it is present. It does **not**
+by itself prove that the real-data null result is purely a property of the
+data: sparsity, the `min_count` support filter, and the finite `k`/`h` remain
+possible contributors.
 
 ---
 
 ## 4. Answers to the six mandatory questions
 
 1. **Which history length gives the most stable structure?**
-   `k=2`. `k=1` yields only singleton classes (no co-membership is computable);
-   `k=2` and `k=3` both give stable mappings (Jaccard 1.0 where available), but
-   `k=3` adds low-support histories that fragment into more states without any
-   predictive gain. `k=2` is the most stable *and* interpretable choice, which
-   is why it is the primary configuration.
+   The stability evidence does **not** discriminate `k=2` from `k=3`: both give
+   identical availability counts (72 of 972 fold-pairs) and Jaccard 1.0 wherever
+   available, while `k=1` yields no computable co-membership (every history is a
+   singleton state). `k=2` is chosen as the primary configuration for its
+   preregistration and interpretability (fewer, higher-support histories), not
+   because it is measurably *more stable* than `k=3`.
 
 2. **How many ε-classes arise?**
    One to three per fold at the primary configuration (1 for the six constant
-   `dlvo_classic` runs, 2–3 elsewhere). No compression occurs: class count
-   equals retained-history count everywhere.
+   `dlvo_classic` runs, 2–3 elsewhere). At the primary support filter
+   (`min_count=5`) no compression occurs — class count equals retained-history
+   count. At `min_count=2` the same folds compress a few low-support histories,
+   but the number of ε-states stays 1–3 across the whole grid.
 
 3. **Are these classes predictively useful?**
    Only trivially. Each class is a self-persistent macrostate, so the "useful"
@@ -224,10 +238,15 @@ result is a data property.
 
 ## 5. Preregistered hypotheses
 
-- **H1 (compactness and stability) — not supported as compression.** No two
-  histories are ever merged (class count = retained-history count). The
-  leave-one-seed-out co-membership is 1.0 wherever computable, but only because
-  classes are trivial singletons.
+- **H1 (compactness and stability) — not supported at the primary filter,
+  weakly supported at the most permissive filter.** At `min_count=5` (primary)
+  no two histories are ever merged (class count = retained-history count), so
+  there is no compression. At `min_count=2`, 12 of 18 folds merge a few
+  low-support histories (typically 3 histories → 2 states), and the
+  leave-one-seed-out co-membership Jaccard is 1.0 wherever computable, meaning
+  the grouping is stable across held-out folds where it is non-trivial. The
+  compression gain is small (one state saved in a minority of folds) and
+  limited to the most permissive support filter.
 - **H2 (predictive value) — not supported.** No log-loss improvement over
   Markov-1; accuracy, coverage, fallback rates, and per-seed variation are
   reported alongside and show no separation.
@@ -267,3 +286,83 @@ Figures (`figures/`): `data_support.png`, `markov_heatmaps.png`,
 Notebooks (`notebooks/`): `01_markov_baseline.ipynb`,
 `02_future_distributions.ipynb`, `03_grouping_and_states.ipynb`,
 `04_automaton_and_evaluation.ipynb` — thin, executable views over `src/`.
+
+---
+
+## 8. Review fixes
+
+A review found one critical artifact inconsistency and several important
+figure/notebook/test/report issues. All were fixed from a single code version,
+and every derived artifact was regenerated from that version.
+
+### 8.1 Critical — `class_count` counted histories, not states
+
+`src/pipeline.py::_evaluate_fold` defined `class_count = len(fit["mapping"])`,
+the number of *mapped histories* rather than the number of *distinct ε-states*.
+This forced `class_count == retained_histories` everywhere, so the committed
+`sensitivity_results.csv` disagreed with the mapping in `experiment_grid.json`.
+Concretely, `cl_retarded/PMBC`, held-out seed 0,
+`k=2,h=1,threshold=0.05,min_count=2` reported `class_count=3` while the JSON
+mapped three histories into two states (`E0` holding
+`large_cluster|tetra_like` and `tetra_like|tetra_like`). Fixed to
+`class_count = len(fit["groups"])`. After regeneration a full cross-check finds
+**0 inconsistencies** between the CSV `class_count` and the JSON distinct-state
+count across all 54 configs × 18 folds.
+
+Report corrections: compression does occur at `min_count=2` (12 of 18 folds, for
+`k=2,3`; never at `k=1` or `min_count∈{5,10}`); class count (states) ranges
+1–3 while retained histories range 1–7; the available co-membership Jaccard
+(1.0, confined to `min_count=2`) reflects genuinely stable merged pairs, not
+"trivial singleton classes". The primary-only no-compression result (at
+`min_count=5`) remains supported.
+
+### 8.2 Important fixes
+
+1. **Fold-keyed figures/notebooks** — `plot_markov_heatmap` no longer refits all
+   18 runs; it renders the primary fold's precomputed `markov_matrices`
+   artifact. Notebooks 01 and 02 now read `run_experiment` fold artifacts
+   instead of fitting pooled/all-data models. The module's "no fitting" claim
+   is now true.
+2. **Matched sensitivity reference** — `plot_sensitivity` computes the Markov
+   baseline per `k` at `h=1` (Markov log loss depends only on `(k, h)`, not on
+   threshold or `min_count`), instead of averaging over the whole grid.
+3. **Parallel symbol-labelled transitions** — `plot_automaton` builds a
+   `MultiDiGraph` (via the new `automaton_graph`) so two emitted symbols on one
+   source/target pair stay separate; edges are drawn as offset arcs.
+4. **`k=2` "most stable" claim** — corrected to a tie/non-discriminating
+   statement (identical availability counts and Jaccard 1.0 for `k=2` and
+   `k=3`); `k=2` is justified by preregistration and interpretability.
+5. **Synthetic-control interpretation** — softened to "recovers this specific
+   higher-order process", not a proof that the real-data null is purely a data
+   property.
+
+### 8.3 Covering tests
+
+- `test_predictions_target_exact_eligible_indices_and_symbols` — pins exact
+  eligible indices `range(k, len-h+1)` and actual targets `sequence[t]` via a
+  hand-computed log loss; also covers a *retained* history whose held-out next
+  symbol was absent from training (finite log loss).
+- `test_class_count_is_distinct_states_not_mapped_histories` — `class_count`
+  equals the number of distinct states in the mapping, and compression actually
+  occurs at `threshold=0.05, min_count=2`.
+- `test_run_experiment_is_reproducible` — identical DataFrames across two runs.
+- `test_automaton_graph_preserves_parallel_transitions_and_filters` — two
+  symbols on one source/target pair stay separate, and `min_prob` filtering
+  actually drops low-probability edges.
+
+### 8.4 Verification commands and outputs
+
+```bash
+.venv/bin/python -m pytest -q
+# 115 passed in 21.25s
+
+.venv/bin/jupyter nbconvert --to notebook --execute --inplace \
+  --ExecutePreprocessor.timeout=3600 notebooks/0*.ipynb
+# 4 notebooks executed, 0 error outputs
+
+.venv/bin/python -m src.pipeline --experiment   # regenerate all artifacts
+md5sum data/processed/*.csv data/processed/*.json > /tmp/f1.md5
+.venv/bin/python -m src.pipeline --experiment
+md5sum data/processed/*.csv data/processed/*.json > /tmp/f2.md5
+diff /tmp/f1.md5 /tmp/f2.md5   # -> identical (deterministic)
+```

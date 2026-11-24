@@ -1,22 +1,24 @@
 """Matplotlib figures for the Team 3 experiment.
 
 Every figure is drawn with the ``Agg`` backend so notebook and CLI generation
-stay headless.  Figures render only precomputed results; no fitting happens
-here.
+stay headless.  Figures render only precomputed fold-keyed artifacts produced by
+:func:`src.pipeline.run_experiment`; no fitting happens here.
 """
 
 from __future__ import annotations
+
+from collections import defaultdict
 
 import matplotlib
 
 matplotlib.use("Agg")
 
+import matplotlib.patches as mpatches  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from .baselines import fit_markov1, markov_transition_counts  # noqa: E402
-from .pipeline import ALPHABET, run_sequences  # noqa: E402
+from .pipeline import ALPHABET  # noqa: E402
 
 PRIMARY_K = 2
 PRIMARY_H = 1
@@ -24,16 +26,17 @@ PRIMARY_THRESHOLD = 0.1
 PRIMARY_MIN_COUNT = 5
 
 
-def plot_automaton(transitions: pd.DataFrame, min_prob: float = 0.0):
-    """Draw a symbol-labelled directed graph of the ε-machine transitions.
+def automaton_graph(transitions: pd.DataFrame, min_prob: float = 0.0):
+    """Build a symbol-labelled ``MultiDiGraph`` from precomputed transitions.
 
     ``transitions`` has columns ``source, symbol, target, count, probability``.
-    Edges with ``probability < min_prob`` are omitted.  Self-loops are drawn as
-    arcs so persistent states stay readable.
+    Edges with ``probability < min_prob`` are omitted.  A ``MultiDiGraph`` keeps
+    distinct emitted symbols on the same source/target pair as separate edges
+    instead of overwriting earlier ones.
     """
     import networkx as nx
 
-    graph = nx.DiGraph()
+    graph = nx.MultiDiGraph()
     for row in transitions.itertuples(index=False, name=None):
         source, symbol, target, count, probability = row
         if probability < min_prob:
@@ -47,6 +50,19 @@ def plot_automaton(transitions: pd.DataFrame, min_prob: float = 0.0):
             count=int(count),
             probability=float(probability),
         )
+    return graph
+
+
+def plot_automaton(transitions: pd.DataFrame, min_prob: float = 0.0):
+    """Draw a symbol-labelled directed graph of the ε-machine transitions.
+
+    Parallel symbol-labelled transitions between the same states are drawn as
+    offset arcs (not overwritten), and self-loops are drawn as arcs so
+    persistent states stay readable.
+    """
+    import networkx as nx
+
+    graph = automaton_graph(transitions, min_prob)
 
     fig, ax = plt.subplots(figsize=(6, 5))
     if graph.number_of_nodes() == 0:
@@ -58,21 +74,49 @@ def plot_automaton(transitions: pd.DataFrame, min_prob: float = 0.0):
     nx.draw_networkx_nodes(graph, pos, ax=ax, node_color="lightblue", node_size=1400)
     nx.draw_networkx_labels(graph, pos, ax=ax, font_weight="bold")
 
-    self_edges = [(u, v) for u, v in graph.edges() if u == v]
-    regular_edges = [(u, v) for u, v in graph.edges() if u != v]
-    nx.draw_networkx_edges(
-        graph, pos, ax=ax, edgelist=regular_edges, arrows=True,
-        arrowstyle="->", connectionstyle="arc3,rad=0.1",
-    )
-    nx.draw_networkx_edges(
-        graph, pos, ax=ax, edgelist=self_edges, arrows=True,
-        arrowstyle="->", connectionstyle="arc3,rad=0.3",
-    )
-    labels = {
-        (u, v): f"{data['symbol']}\n{data['probability']:.2f}"
-        for u, v, data in graph.edges(data=True)
-    }
-    nx.draw_networkx_edge_labels(graph, pos, ax=ax, edge_labels=labels, font_size=7)
+    groups: dict[tuple[str, str], list] = defaultdict(list)
+    for u, v, key in graph.edges(keys=True):
+        groups[(u, v)].append(key)
+
+    for (u, v), keys in groups.items():
+        x0, y0 = pos[u]
+        x1, y1 = pos[v]
+        count = len(keys)
+        for idx, key in enumerate(keys):
+            if u == v:
+                rad = 0.3
+            else:
+                # Spread parallel regular edges around the straight line.
+                rad = 0.15 * (idx - (count - 1) / 2.0)
+            arrow = mpatches.FancyArrowPatch(
+                (x0, y0),
+                (x1, y1),
+                connectionstyle=f"arc3,rad={rad}",
+                arrowstyle="->",
+                mutation_scale=14,
+                color="tab:gray",
+                lw=1.2,
+                zorder=2,
+            )
+            ax.add_patch(arrow)
+
+    for (u, v), keys in groups.items():
+        x0, y0 = pos[u]
+        x1, y1 = pos[v]
+        xm, ym = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+        count = len(keys)
+        for idx, key in enumerate(keys):
+            data = graph[u][v][key]
+            offset = 0.08 * (idx - (count - 1) / 2.0)
+            ax.text(
+                xm + offset,
+                ym + offset + 0.03,
+                f"{data['symbol']}\n{data['probability']:.2f}",
+                ha="center",
+                va="center",
+                fontsize=7,
+            )
+
     ax.axis("off")
     fig.tight_layout()
     return fig
@@ -148,23 +192,26 @@ def plot_data_support(frame: pd.DataFrame, figures_dir) -> str:
     return _save(fig, figures_dir, "data_support.png")
 
 
-def plot_markov_heatmap(frame: pd.DataFrame, figures_dir) -> str:
-    sequences = list(run_sequences(frame).values())
-    counts = markov_transition_counts(sequences)
-    model = fit_markov1(sequences, list(ALPHABET), alpha=0.5)
+def plot_markov_heatmap(primary: dict, figures_dir) -> str:
+    """Heatmap of one fold's precomputed Markov matrix (no refitting here)."""
+    fold = _primary_fold(primary)
+    matrix = _match(primary["markov_matrices"], fold)
 
-    matrix = np.zeros((len(ALPHABET), len(ALPHABET)))
-    count_matrix = np.zeros((len(ALPHABET), len(ALPHABET)), dtype=int)
-    for i, source in enumerate(ALPHABET):
-        row = model.get(source)
-        if row is None:
-            continue
-        for j, target in enumerate(ALPHABET):
-            matrix[i, j] = row[target]
-            count_matrix[i, j] = counts.get(source, {}).get(target, 0)
+    probabilities = np.full((len(ALPHABET), len(ALPHABET)), np.nan)
+    counts = np.zeros((len(ALPHABET), len(ALPHABET)), dtype=int)
+    source_index = {symbol: i for i, symbol in enumerate(ALPHABET)}
+    target_index = {symbol: i for i, symbol in enumerate(ALPHABET)}
+    for source, target, count, probability in zip(
+        matrix["source"], matrix["target"], matrix["count"], matrix["probability"]
+    ):
+        i = source_index[source]
+        j = target_index[target]
+        probabilities[i, j] = probability
+        counts[i, j] = int(count)
 
     fig, ax = plt.subplots(figsize=(6, 5))
-    image = ax.imshow(matrix, cmap="viridis", vmin=0.0, vmax=1.0)
+    masked = np.ma.masked_invalid(probabilities)
+    image = ax.imshow(masked, cmap="viridis", vmin=0.0, vmax=1.0)
     ax.set_xticks(range(len(ALPHABET)))
     ax.set_yticks(range(len(ALPHABET)))
     ax.set_xticklabels(ALPHABET, rotation=30, ha="right")
@@ -173,9 +220,10 @@ def plot_markov_heatmap(frame: pd.DataFrame, figures_dir) -> str:
     ax.set_ylabel("current symbol")
     for i in range(len(ALPHABET)):
         for j in range(len(ALPHABET)):
-            ax.text(j, i, f"{count_matrix[i, j]}", ha="center", va="center", color="white")
+            if not np.isnan(probabilities[i, j]):
+                ax.text(j, i, f"{counts[i, j]}", ha="center", va="center", color="white")
     fig.colorbar(image, ax=ax, label="smoothed probability")
-    ax.set_title("Markov-1 transition probabilities (all 18 runs, alpha=0.5)")
+    ax.set_title(f"Markov-1 transition probabilities (fold {fold}, alpha=0.5)")
     fig.tight_layout()
     return _save(fig, figures_dir, "markov_heatmaps.png")
 
@@ -270,9 +318,12 @@ def plot_model_comparison(primary: dict, figures_dir) -> str:
 
 
 def plot_sensitivity(sensitivity: pd.DataFrame, figures_dir) -> str:
-    markov_ll = sensitivity[sensitivity["predictor"] == "markov1"]["log_loss"].mean()
+    # Markov log loss depends only on (k, h) — not on threshold or min_count —
+    # so the reference is computed per k at the plotted horizon (h=1).
+    markov = sensitivity[sensitivity["predictor"] == "markov1"]
+    markov_h1 = markov[markov["h"] == PRIMARY_H].groupby("k")["log_loss"].mean()
 
-    fig, axes = plt.subplots(1, 2, figsize=(11, 4))
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4))
     for ax, axis, fixed in (
         (axes[0], "threshold", {"min_count": PRIMARY_MIN_COUNT, "h": PRIMARY_H}),
         (axes[1], "min_count", {"threshold": PRIMARY_THRESHOLD, "h": PRIMARY_H}),
@@ -286,10 +337,14 @@ def plot_sensitivity(sensitivity: pd.DataFrame, figures_dir) -> str:
                 rows = grouped[(grouped["predictor"] == predictor) & (grouped["k"] == k)]
                 rows = rows.sort_values(axis)
                 ax.plot(rows[axis], rows["log_loss"], style, label=f"{predictor} k={k}")
-        ax.axhline(markov_ll, color="gray", linestyle="--", label="markov1")
+        for k in (1, 2, 3):
+            ax.axhline(markov_h1[k], color="gray", linestyle=":", linewidth=1)
+        ax.axhline(
+            markov_h1[PRIMARY_K], color="gray", linestyle=":", label="markov1 (per k)"
+        )
         ax.set_xlabel(axis)
         ax.set_ylabel("mean held-out log loss (nats)")
-        ax.set_title(f"log loss vs {axis} (others fixed at primary)")
+        ax.set_title(f"log loss vs {axis} (h={PRIMARY_H}, others at primary)")
         ax.legend(fontsize=7)
     fig.suptitle("sensitivity grid")
     fig.tight_layout()
@@ -326,7 +381,7 @@ def generate_figures(
     figures_dir.mkdir(parents=True, exist_ok=True)
     return [
         plot_data_support(frame, figures_dir),
-        plot_markov_heatmap(frame, figures_dir),
+        plot_markov_heatmap(primary, figures_dir),
         plot_future_distributions(primary, figures_dir),
         plot_context_distances(primary, figures_dir),
         plot_primary_automaton(primary, figures_dir),
