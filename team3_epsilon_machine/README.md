@@ -229,8 +229,7 @@ The exporter validates the CSVs and `experiment_grid.json` against the exact
 18-run and 54-configuration contract, then replaces only the marked JSON block.
 It never fits a model or recomputes a statistic. Running it on unchanged
 artifacts is idempotent. See [`interactive/README.md`](interactive/README.md)
-for page-use details, reproduction commands, and browser QA results, including
-one reported narrow-screen overflow issue in the detail tables.
+for page-use details, reproduction commands, and browser QA results.
 
 ## Tests
 
@@ -249,7 +248,7 @@ otherwise create a forbidden cross-run transition), the exact audit counts, and
 the CLI artifacts.
 
 The full Python suite currently reports **131 passed**. The Node suite reports
-**31 passed** and covers run-length decoding, selection/fold isolation,
+**32 passed** and covers run-length decoding, selection/fold isolation,
 unavailable-versus-zero semantics, history and automaton lookups, grid coverage,
 synthetic separation, focus restoration, 44 px targets, text alternatives, and
 the no-external-assets contract.

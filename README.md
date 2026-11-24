@@ -768,9 +768,9 @@ node --test interactive/interactive.test.mjs
 
 The exporter validates the committed artifacts and replaces only the embedded
 JSON block; it never fits a model and is idempotent on unchanged inputs. Current
-verification: **131 Python tests pass**, **31 Node tests pass**, and the inline
-JavaScript passes `node --check`. Browser QA in Firefox 154 found one reported
-narrow-screen overflow issue in the detail-table cards; see the
+verification: **131 Python tests pass**, **32 Node tests pass**, and the inline
+JavaScript passes `node --check`. Browser QA in Firefox 154 passed all **551**
+assertions, including no page-wide overflow at 1280 px and 320 px; see the
 [Team 3 page README](team3_epsilon_machine/interactive/README.md) for details.
 
 Further detail: [Team 3 technical README](team3_epsilon_machine/README.md),
@@ -803,7 +803,7 @@ From the repository root:
 (cd team3_epsilon_machine && node --test interactive/interactive.test.mjs)
 ```
 
-The current suites contain 40 Team-1 tests and 72 Team-2 tests. They cover physics consistency, exact zone boundaries, graph and macrostate rules, filtering, censored return statistics, deterministic jitter, plotting, exports, and final deliverable schemas. Team 3 adds **131 Python tests** and **31 Node tests** covering the fixed 18-run scope, experiment grid, leave-one-seed-out isolation, synthetic separation, exporter contracts, and the interactive page's accessibility and no-external-assets contracts.
+The current suites contain 40 Team-1 tests and 72 Team-2 tests. They cover physics consistency, exact zone boundaries, graph and macrostate rules, filtering, censored return statistics, deterministic jitter, plotting, exports, and final deliverable schemas. Team 3 adds **131 Python tests** and **32 Node tests** covering the fixed 18-run scope, experiment grid, leave-one-seed-out isolation, synthetic separation, exporter contracts, and the interactive page's accessibility, narrow-screen containment, and no-external-assets contracts.
 
 ### Regenerate Team-1 data and figures
 

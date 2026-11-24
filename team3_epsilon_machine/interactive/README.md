@@ -126,7 +126,7 @@ node -e 'const fs=require("fs"); const html=fs.readFileSync("interactive/index.h
 node --check /tmp/opencode/team3-interactive.js
 ```
 
-Current results: **131 Python tests pass** and **31 Node tests pass**; the
+Current results: **131 Python tests pass** and **32 Node tests pass**; the
 exported JavaScript passes `node --check`.
 
 ## Output files
@@ -166,7 +166,7 @@ Automated verification from `team3_epsilon_machine/`:
 ```text
 .venv/bin/python interactive/export_data.py  -> idempotent; embedded payload unchanged
 .venv/bin/python -m pytest -q                -> 131 passed
-node --test interactive/interactive.test.mjs -> 31 passed
+node --test interactive/interactive.test.mjs -> 32 passed
 node --check /tmp/opencode/team3-interactive.js -> syntax OK
 ```
 
@@ -177,16 +177,10 @@ parameter combinations for a representative fold (the Node suite checks all
 windows, node/edge inspection, all six constant DLVO runs, unavailable
 co-membership values, synthetic/real separation, keyboard focus and activation,
 text alternatives, 44 px targets, reduced motion, console output, and overflow
-at 1280 px and 320 px. Of 551 browser assertions, 550 passed. Desktop checks
-passed. Reduced motion was active and applied
+at 1280 px and 320 px. **All 551 browser assertions passed.** Desktop and
+320 px page-wide scroll widths equal their client widths, the detail tables
+scroll internally, and the automaton keeps its intended internal horizontal
+scroll. Reduced motion was active and applied
 (`transition-duration: 0.00001s`), and no page console errors or warnings were
-recorded.
-
-**Known narrow-screen issue:** at an emulated 320 px viewport the page-wide
-scroll width is 381 px versus a 308 px client width. The overflow comes from
-tables inside `#history-detail`, `#node-detail`, and `#edge-detail`, which are
-not inside an `overflow-x` scroll wrapper. The automaton itself scrolls
-internally as intended. This is a Task 9 page-layout defect found during Task
-10 QA; it was reported rather than silently changing Task 9 code. Until it is
-fixed, the page is fully usable at desktop widths and the affected tables remain
-readable by horizontal page scrolling on narrow screens.
+recorded. The earlier 320 px page-wide overflow found before Task 9 commit
+`2bf8e77` is fixed and was not reproduced in the rerun.
