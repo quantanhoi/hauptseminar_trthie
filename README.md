@@ -2,7 +2,7 @@
 
 This repository studies a simple but subtle question: **can microscopic interactions between model protocells produce persistent, recognizable collective states?**
 
-The project starts with physical forces between two protocells, simulates their motion, turns each many-particle configuration into a contact graph, compresses that graph into a macrostate, and finally asks whether those states persist, recur, and survive small measurement disturbances. Team 1 supplies the microscopic simulation; Team 2 performs the coarse-graining and dynamical analysis; Team 3 receives a clean sequence of macrostates for subsequent work.
+The project starts with physical forces between two protocells, simulates their motion, turns each many-particle configuration into a contact graph, compresses that graph into a macrostate, and finally asks whether those states persist, recur, and survive small measurement disturbances. Team 1 supplies the microscopic simulation; Team 2 performs the coarse-graining and dynamical analysis; Team 3 receives a clean sequence of macrostates and tests for higher-order structure with an ε-machine approximation.
 
 > **The short answer:** the simulations contain highly persistent graph-based states and four heuristic attractor candidates. They **do not demonstrate spontaneous cluster formation** from a dilute suspension, and they do **not** formally prove attractors or attractor memory. Some vdW/CL results are also affected by deep particle overlap because those two model variants lack core repulsion. These qualifications are essential to interpreting the results.
 
@@ -14,9 +14,10 @@ The project starts with physical forces between two protocells, simulates their 
 4. [Team 1: From Forces to Particle Trajectories](#team-1-from-forces-to-particle-trajectories)
 5. [Team 2: From Trajectories to Macrostates](#team-2-from-trajectories-to-macrostates)
 6. [Results and Figure Guide](#results-and-figure-guide)
-7. [Data and Reproduction](#data-and-reproduction)
-8. [Limitations](#limitations)
-9. [Glossary and References](#glossary-and-references)
+7. [Team 3: ε-Machine Approximation](#team-3-ε-machine-approximation)
+8. [Data and Reproduction](#data-and-reproduction)
+9. [Limitations](#limitations)
+10. [Glossary and References](#glossary-and-references)
 
 ---
 
@@ -304,6 +305,14 @@ hauptseminar/
 │   ├── figures/           # 7 Team-2 figures
 │   ├── tests/             # 72 tests
 │   └── report/report.md   # final detailed German report
+├── team3_epsilon_machine/
+│   ├── src/               # history features, ε grouping, baselines, evaluation
+│   ├── notebooks/         # 4 thin executable views over src/
+│   ├── data/processed/    # experiment CSVs, JSON grid, audit artifacts
+│   ├── figures/           # 8 Team-3 figures
+│   ├── interactive/       # standalone page, exporter, Node tests, page README
+│   ├── tests/             # 131 Python tests
+│   └── report/report.md   # English ε-machine analysis
 ├── hauptseminar_pdf/      # assignment documents
 └── docs/superpowers/      # design, implementation, and verification records
 ```
@@ -664,6 +673,111 @@ All four belong to models affected by the deep-overlap limitation. They are repr
 
 ---
 
+## Team 3: ε-Machine Approximation
+
+Team 3 asks whether Team 2's filtered meso-macrostate sequences contain
+higher-order structure beyond a first-order Markov chain. It fits a finite
+**ε-machine approximation** and compares it fairly with a Markov-1 baseline and
+a finite-context predictor under leave-one-seed-out evaluation. Python owns all
+fitting, grouping, scoring, and figure generation; the
+[interactive page](team3_epsilon_machine/interactive/index.html) only renders
+precomputed results.
+
+### Fixed scope and headline
+
+- Exactly the **18 fair N=20 runs** (three models × two materials × seeds
+  `0, 1, 42`), 1,000 frames each, **18,000 frames** total.
+- The separate N=50 run is excluded from every fit, score, figure, selector,
+  and aggregate.
+- **18,000 frames contain only 22 within-run filtered state changes**; all six
+  `dlvo_classic` runs are constant. This sparse-data limitation is the main
+  reason the result must not be over-interpreted.
+- The fixed alphabet is `large_cluster` (8,724 frames), `tetra_like` (9,253),
+  and `loose_four_cluster` (23, never merged or dropped).
+
+The result is an **ε-machine approximation**, not an exact ε-machine. The
+honest headline is a **null result for higher-order structure**: at the primary
+configuration each history is essentially its own self-persistent macrostate,
+and the fitted automata are one to three disconnected self-loops with no
+cross-state transition. No physical causal states, attractor basins, or
+statistical significance are claimed.
+
+### Primary configuration and grid
+
+Primary: `k=2`, `h=1`, total-variation threshold `0.1`, `min_count=5`,
+additive smoothing `alpha=0.5`, leave-one-seed-out. The sensitivity grid is
+`k={1,2,3} × h={1,2} × threshold={0.05,0.10,0.20} × min_count={2,5,10}`
+(54 configurations at fixed `alpha=0.5`, 972 fold results).
+
+### Held-out results
+
+Mean over 18 leave-one-seed-out folds (17,964 predictions):
+
+| Predictor | Mean log loss (nats) | Accuracy | Fallback rate |
+| --- | ---: | ---: | ---: |
+| Markov-1 | 0.017584 | 0.997662 | 0.128 % |
+| Context | 0.017590 | 0.997662 | 0.239 % |
+| ε approximation | 0.017590 | 0.997662 | 0.239 % |
+
+No predictor separates meaningfully: the context/ε difference from Markov-1 is
+`6 × 10⁻⁶` nats, and the largest absolute gap anywhere in the 54-configuration
+grid is `0.0013` nats. Class counts are 1–3 per fold. At the primary
+`min_count=5` filter, class count equals retained-history count in every fold,
+so **no compression occurs**; compression appears only at the permissive
+`min_count=2` filter. At the primary configuration, the 22 real changes do not
+accumulate enough training-fold evidence to connect the retained classes.
+
+![Team 3: primary ε-class automaton](team3_epsilon_machine/figures/primary_automaton.png)
+
+The primary automaton is three disconnected self-loops. Node labels are
+precomputed E-classes; each edge emits the state's own persistent macrostate.
+The figure is descriptive of this sparse sample, not a physical attractor or
+causal-state diagram.
+
+### Synthetic controls
+
+Synthetic controls are stored separately and never pooled with real results or
+used in a real ranking. The second-order XOR control, where the first-order
+conditional is uniform but the second-order conditional is deterministic, is
+recovered by context/ε (log loss `0.0015`/`0.0010`, accuracy `1.00`) while
+Markov-1 fails (`0.4633`, accuracy `0.666`). This shows that the pipeline can
+recover *this specific* higher-order process when it is present; it does not
+prove that sparsity, the support filter, and the finite `k`/`h` play no role in
+the real-data null.
+
+![Team 3: second-order synthetic control](team3_epsilon_machine/figures/synthetic_second_order.png)
+
+### Page and reproduction
+
+Open the standalone page directly — no server, network, CDN, or build step:
+
+```bash
+cd team3_epsilon_machine
+xdg-open interactive/index.html
+```
+
+From `team3_epsilon_machine/`:
+
+```bash
+.venv/bin/python -m src.pipeline
+.venv/bin/python -m src.pipeline --experiment
+.venv/bin/python interactive/export_data.py
+.venv/bin/python -m pytest -q
+node --test interactive/interactive.test.mjs
+```
+
+The exporter validates the committed artifacts and replaces only the embedded
+JSON block; it never fits a model and is idempotent on unchanged inputs. Current
+verification: **131 Python tests pass**, **31 Node tests pass**, and the inline
+JavaScript passes `node --check`. Browser QA in Firefox 154 found one reported
+narrow-screen overflow issue in the detail-table cards; see the
+[Team 3 page README](team3_epsilon_machine/interactive/README.md) for details.
+
+Further detail: [Team 3 technical README](team3_epsilon_machine/README.md),
+[Team 3 analysis report](team3_epsilon_machine/report/report.md).
+
+---
+
 ## Data and Reproduction
 
 ### Quick start with the existing environment
@@ -685,9 +799,11 @@ From the repository root:
 ```bash
 (cd team1_forces && .venv/bin/python -m pytest)
 (cd team2_macrostates && ../team1_forces/.venv/bin/python -m pytest)
+(cd team3_epsilon_machine && .venv/bin/python -m pytest -q)
+(cd team3_epsilon_machine && node --test interactive/interactive.test.mjs)
 ```
 
-The current suites contain 40 Team-1 tests and 72 Team-2 tests. They cover physics consistency, exact zone boundaries, graph and macrostate rules, filtering, censored return statistics, deterministic jitter, plotting, exports, and final deliverable schemas.
+The current suites contain 40 Team-1 tests and 72 Team-2 tests. They cover physics consistency, exact zone boundaries, graph and macrostate rules, filtering, censored return statistics, deterministic jitter, plotting, exports, and final deliverable schemas. Team 3 adds **131 Python tests** and **31 Node tests** covering the fixed 18-run scope, experiment grid, leave-one-seed-out isolation, synthetic separation, exporter contracts, and the interactive page's accessibility and no-external-assets contracts.
 
 ### Regenerate Team-1 data and figures
 
@@ -724,6 +840,22 @@ cd team2_macrostates
 ```
 
 The order matters: notebook 01 computes zones, pairs, graphs, features, and sequences; notebook 02 computes sequence dynamics and candidates; notebook 03 computes robustness and final comparisons. The last recorded full execution took approximately 4 minutes 20 seconds, but runtime depends on the machine.
+
+### Regenerate Team-3 outputs and page
+
+From `team3_epsilon_machine/`:
+
+```bash
+.venv/bin/python -m src.pipeline
+.venv/bin/python -m src.pipeline --experiment
+.venv/bin/python interactive/export_data.py
+```
+
+The first command validates the handoff and writes audit/sequence artifacts. The
+second runs the leave-one-seed-out experiment, 54-configuration sensitivity grid,
+stability analysis, synthetic controls, and figures. The exporter rebuilds the
+standalone page's embedded JSON from the committed artifacts without fitting or
+recomputing anything. Rerunning it on unchanged inputs is idempotent.
 
 ### Units and input contract
 
@@ -796,7 +928,7 @@ model_type, material_type, A_H, salt_mM, noise,
 largest_cluster, mean_degree
 ```
 
-Downstream analysis should normally use `macrostate_filtered`, while retaining `macrostate_raw` for filter diagnostics and sensitivity checks. The handoff contains sequences and graph metadata only; Team-3 information/entropy analysis is not implemented in this repository.
+Downstream analysis should normally use `macrostate_filtered`, while retaining `macrostate_raw` for filter diagnostics and sensitivity checks. The handoff contains sequences and graph metadata only; the Team 3 folder adds the ε-machine approximation analysis, processed results, figures, and standalone interactive page on top of this input.
 
 ### Detailed companion documentation
 
@@ -804,6 +936,9 @@ Downstream analysis should normally use `macrostate_filtered`, while retaining `
 - [Team 1 German report skeleton](team1_forces/report/report.md)
 - [Team 2 technical README](team2_macrostates/README.md)
 - [Team 2 final German report](team2_macrostates/report/report.md)
+- [Team 3 technical README](team3_epsilon_machine/README.md)
+- [Team 3 English analysis report](team3_epsilon_machine/report/report.md)
+- [Team 3 interactive page README](team3_epsilon_machine/interactive/README.md)
 - [Team 1 design record](docs/superpowers/specs/2026-11-04-team1-protocell-forces-design.md)
 - [Team 2 design record](docs/superpowers/specs/2026-11-10-team2-macrostates-design.md)
 
@@ -825,7 +960,7 @@ These are boundaries on interpretation, not minor footnotes:
 8. **Rule-based coarse-graining.** Macrostates depend on graph thresholds and largest-component rules. `tetra_like` is a 2D compactness proxy, and `far_gap` is proximity rather than proof of binding.
 9. **Heuristic filtering and candidate selection.** Five-frame persistence and five attractor criteria are seminar heuristics. Raw labels remain available, and candidate status is not a formal attractor proof.
 10. **Signed-force plotting limitation.** Standard log-log axes omit negative attractive branches in Team-1 Figures 1 and 4. Missing lines are a visualization limitation, not zero forces.
-11. **Scope ends at the handoff.** No Team-3 analysis, experimental validation, or quantitative comparison with measured protocell populations is included.
+11. **Team 3 is a finite approximation.** The ε-machine analysis is a finite-history, finite-horizon approximation with smoothing, a greedy TV-threshold grouping, and a support filter. With only 22 state changes in 18,000 frames, it yields a null result for higher-order structure, not an exact causal-state reconstruction, significance claim, or attractor proof. No experimental validation or quantitative comparison with measured protocell populations is included.
 
 ---
 
@@ -857,6 +992,9 @@ These are boundaries on interpretation, not minor footnotes:
 | **Jitter**                   | Small deterministic-seed Gaussian position perturbation used to test labels                                         |
 | **Label agreement**          | Fraction of frames whose raw macrostate is unchanged after jitter                                                   |
 | **Attractor candidate**      | State passing all five seminar heuristics; not a formally proven attractor                                          |
+| **ε-machine approximation** | Finite-history, finite-horizon, smoothed estimate of an ε-machine; never an exact minimal causal-state machine          |
+| **Causal state**             | Exact predictive-equivalence class of infinite histories; Team 3 reports descriptive E-classes, not physical causal states |
+| **Total-variation distance** | Half the L1 distance between two probability distributions, used as the history-grouping threshold                       |
 
 ### Literature pointers
 
