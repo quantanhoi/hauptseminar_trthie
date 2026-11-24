@@ -53,6 +53,24 @@ def prediction_metrics(
     }
 
 
+def fallback_rate(source_counts: dict, n: int, primary: str) -> float | None:
+    """Fraction of predictions that fell back from the model's ``primary`` source.
+
+    The Markov baseline's primary source is ``markov1``, so only ``global``
+    counts as a fallback.  The context and ε predictors' primary sources are
+    ``context`` and ``epsilon`` respectively, so both ``markov1`` and
+    ``global`` count as fallbacks there.  ``source_counts`` keeps those two
+    fallback sources separate.  Empty input is unavailable (``None``), never a
+    measured zero.
+    """
+    if n == 0:
+        return None
+    fallbacks = sum(
+        count for source, count in source_counts.items() if source != primary
+    )
+    return fallbacks / n
+
+
 def split_self_change_metrics(
     sequence: list[str],
     predictions: list[tuple[int, dict[str, float], str]],
