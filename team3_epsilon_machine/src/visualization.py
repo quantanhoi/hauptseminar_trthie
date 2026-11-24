@@ -7,6 +7,7 @@ stay headless.  Figures render only precomputed fold-keyed artifacts produced by
 
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 
 import matplotlib
@@ -17,9 +18,11 @@ import matplotlib.patches as mpatches  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
+from matplotlib.path import Path  # noqa: E402
 
 from .pipeline import ALPHABET  # noqa: E402
 
+NODE_SIZE = 1400
 PRIMARY_K = 2
 PRIMARY_H = 1
 PRIMARY_THRESHOLD = 0.1
@@ -53,18 +56,37 @@ def automaton_graph(transitions: pd.DataFrame, min_prob: float = 0.0):
     return graph
 
 
-def _self_loop_geometry(x: float, y: float, rad: float = 0.3):
-    """Return ``(start, end, label_xy)`` for a visible self-loop at ``(x, y)``.
+def _node_radius_data(ax, node_size: float = NODE_SIZE) -> float:
+    """Return the drawn node marker radius in data coordinates."""
+    fig = ax.figure
+    fig.canvas.draw()
+    radius_px = math.sqrt(node_size / math.pi) * fig.dpi / 72.0
+    (x0, y0), (x1, y1) = ax.transData.transform([(0.0, 0.0), (1.0, 1.0)])
+    scale = min(abs(x1 - x0), abs(y1 - y0))
+    return radius_px / scale if scale > 0 else 0.0
 
-    ``start`` and ``end`` are distinct points straddling the node, so an
-    ``arc3`` connection between them draws a non-degenerate arc instead of a
-    zero-length path.  ``label_xy`` sits above the loop apex, offset from the
-    node centre so the edge label cannot collide with the node label.
+
+def _self_loop_geometry(x: float, y: float, radius: float, index: int = 0):
+    """Return ``(path, label_xy)`` for a self-loop drawn above ``(x, y)``.
+
+    The path is a cubic Bezier that starts and ends on the node boundary
+    (points at distance ``radius`` from the centre) and arcs above the node,
+    so the loop never crosses the node disc.  ``label_xy`` sits just above the
+    loop apex, keeping the edge label adjacent to its own loop.
     """
-    start = (x - rad, y + 0.5 * rad)
-    end = (x + rad, y + 0.5 * rad)
-    label_xy = (x, y + 1.7 * rad)
-    return start, end, label_xy
+    r = radius * (1.0 + 0.8 * index)
+    start = (x - 0.6 * r, y + 0.8 * r)
+    end = (x + 0.6 * r, y + 0.8 * r)
+    control_left = (x - 2.0 * r, y + 2.4 * r)
+    control_right = (x + 2.0 * r, y + 2.4 * r)
+    path = Path(
+        [start, control_left, control_right, end],
+        [Path.MOVETO, Path.CURVE4, Path.CURVE4, Path.CURVE4],
+    )
+    # Cubic Bezier apex at t=0.5: (start + 3*ctrl + 3*ctrl + end) / 8.
+    apex_y = y + (0.8 + 6.0 * 2.4 + 0.8) / 8.0 * r
+    label_xy = (x, apex_y + 0.3 * r)
+    return path, label_xy
 
 
 def plot_automaton(transitions: pd.DataFrame, min_prob: float = 0.0):
@@ -85,39 +107,83 @@ def plot_automaton(transitions: pd.DataFrame, min_prob: float = 0.0):
         return fig
 
     pos = nx.spring_layout(graph, seed=0)
-    nx.draw_networkx_nodes(graph, pos, ax=ax, node_color="lightblue", node_size=1400)
-    nx.draw_networkx_labels(graph, pos, ax=ax, font_weight="bold")
 
     groups: dict[tuple[str, str], list] = defaultdict(list)
     for u, v, key in graph.edges(keys=True):
         groups[(u, v)].append(key)
 
+    # Loops are sized from the node radius in data coordinates, which itself
+    # depends on the axis limits.  Iterate the limits so every loop and its
+    # label ends up inside the axes (text artists are not handled by
+    # relim/autoscale, so they used to escape onto the figure title).
+    xs = [point[0] for point in pos.values()]
+    ys = [point[1] for point in pos.values()]
+    pad = 0.25
+    x0, x1 = min(xs) - 0.5, max(xs) + 0.5
+    y0, y1 = min(ys) - 0.5, max(ys) + 0.5
+    for _ in range(10):
+        ax.set_xlim(x0, x1)
+        ax.set_ylim(y0, y1)
+        radius = _node_radius_data(ax)
+        points_x, points_y = [], []
+        for x, y in pos.values():
+            points_x.extend((x - radius, x + radius))
+            points_y.extend((y - radius, y + radius))
+        for (u, v), keys in groups.items():
+            if u != v:
+                continue
+            for idx in range(len(keys)):
+                path, label_xy = _self_loop_geometry(*pos[u], radius, idx)
+                points_x.extend(path.vertices[:, 0])
+                points_y.extend(path.vertices[:, 1])
+                points_x.append(label_xy[0])
+                points_y.append(label_xy[1])
+        limits = (
+            min(points_x) - pad,
+            max(points_x) + pad,
+            min(points_y) - pad,
+            max(points_y) + pad,
+        )
+        converged = max(
+            abs(new - old) for new, old in zip(limits, (x0, x1, y0, y1))
+        ) < 1e-3
+        x0, x1, y0, y1 = limits
+        if converged:
+            break
+    ax.set_xlim(x0, x1)
+    ax.set_ylim(y0, y1)
+    radius = _node_radius_data(ax)
+
+    nx.draw_networkx_nodes(
+        graph, pos, ax=ax, node_color="lightblue", node_size=NODE_SIZE
+    )
+    nx.draw_networkx_labels(graph, pos, ax=ax, font_weight="bold")
+
     for (u, v), keys in groups.items():
         if u == v:
-            # Self-loop: explicit nonzero geometry and an externally placed
-            # label so the loop is visible and does not collide with the node.
+            # Self-loop: explicit Bezier above the node with its label at the
+            # apex, so the path never crosses the node disc.
             x, y = pos[u]
-            start, end, label_xy = _self_loop_geometry(x, y)
             for idx, key in enumerate(keys):
                 data = graph[u][v][key]
-                rad = 0.35 + 0.08 * idx
+                path, label_xy = _self_loop_geometry(x, y, radius, idx)
                 arrow = mpatches.FancyArrowPatch(
-                    start,
-                    end,
-                    connectionstyle=f"arc3,rad={rad}",
+                    path=path,
                     arrowstyle="->",
                     mutation_scale=14,
                     color="tab:gray",
                     lw=1.2,
+                    shrinkA=0,
+                    shrinkB=0,
                     zorder=2,
                 )
                 ax.add_patch(arrow)
                 ax.text(
                     label_xy[0],
-                    label_xy[1] + 0.15 * idx,
+                    label_xy[1],
                     f"{data['symbol']}\n{data['probability']:.2f}",
                     ha="center",
-                    va="center",
+                    va="bottom",
                     fontsize=7,
                 )
         else:
@@ -151,8 +217,6 @@ def plot_automaton(transitions: pd.DataFrame, min_prob: float = 0.0):
                 )
 
     ax.axis("off")
-    ax.relim()
-    ax.autoscale_view()
     return fig
 
 

@@ -378,36 +378,132 @@ def test_plot_automaton_handles_an_empty_automaton():
     assert isinstance(plot_automaton(empty), Figure)
 
 
-def test_self_loop_geometry_is_nonzero_and_label_is_offset():
-    x, y = 0.5, -0.5
-    start, end, label_xy = _self_loop_geometry(x, y)
+def _node_center_and_radius(ax):
+    """Return the drawn node centre and its radius in data coordinates."""
+    fig = ax.figure
+    fig.canvas.draw()
+    collection = ax.collections[0]
+    center = np.asarray(collection.get_offsets()[0], dtype=float)
+    node_size = float(collection.get_sizes()[0])
+    radius_px = math.sqrt(node_size / math.pi) * fig.dpi / 72.0
+    (x0, y0), (x1, y1) = ax.transData.transform([(0.0, 0.0), (1.0, 1.0)])
+    scale = min(abs(x1 - x0), abs(y1 - y0))
+    return center, radius_px / scale
 
-    # A self-loop needs distinct start/end points, otherwise the arc3 connection
-    # collapses to a zero-length (invisible) path.
-    assert start != end
-    # The edge label must not sit on the node centre (where the node label is).
-    assert label_xy != (x, y)
-    # The label sits above the loop apex, not inside the node.
-    assert label_xy[1] > max(start[1], end[1])
+
+def _loop_arrows(fig):
+    ax = fig.axes[0]
+    return [
+        patch
+        for patch in ax.patches
+        if isinstance(patch, mpatches.FancyArrowPatch)
+    ]
 
 
-def test_plot_automaton_renders_a_visible_self_loop():
+def _sample_loop(path, n=200):
+    """Sample the cubic Bezier that a self-loop's FancyArrowPatch stores.
+
+    ``Path.interpolated`` walks straight through control points, so the curve
+    is evaluated explicitly from the first four path vertices instead.
+    """
+    p0, p1, p2, p3 = (np.asarray(vertex, dtype=float) for vertex in path.vertices[:4])
+    t = np.linspace(0.0, 1.0, n)[:, None]
+    return (
+        (1 - t) ** 3 * p0
+        + 3 * (1 - t) ** 2 * t * p1
+        + 3 * (1 - t) * t**2 * p2
+        + t**3 * p3
+    )
+
+
+def test_self_loop_geometry_stays_outside_the_node_with_adjacent_label():
+    x, y, radius = 0.5, -0.5, 0.12
+    path, label_xy = _self_loop_geometry(x, y, radius)
+    points = _sample_loop(path)
+    distance = np.linalg.norm(points - np.array([x, y]), axis=1)
+
+    # The path attaches at the node boundary; its interior never crosses the
+    # disc, and the apex clears the node radius by a visible margin.
+    assert distance.min() >= radius - 1e-9
+    assert distance[10:-10].min() > radius
+    apex = points[distance.argmax()]
+    assert distance.max() > 1.5 * radius
+
+    # The label is adjacent to the apex, not detached by multiple radii.
+    assert np.linalg.norm(np.array(label_xy) - apex) < 0.5 * radius
+    assert label_xy[1] > apex[1]
+
+
+def test_plot_automaton_draws_a_loop_outside_the_node_inside_the_axes():
     transitions = pd.DataFrame(
         [
-            {"source": "E0", "symbol": A, "target": "E0", "count": 10, "probability": 1.0},
+            {
+                "source": "E0",
+                "symbol": A,
+                "target": "E0",
+                "count": 10,
+                "probability": 1.0,
+            },
         ]
     )
 
     fig = plot_automaton(transitions)
     ax = fig.axes[0]
-
-    arrows = [p for p in ax.patches if isinstance(p, mpatches.FancyArrowPatch)]
+    center, radius = _node_center_and_radius(ax)
+    arrows = _loop_arrows(fig)
     assert arrows, "expected at least one self-loop FancyArrowPatch"
 
     for arrow in arrows:
-        vertices = arrow.get_path().vertices
-        extent = vertices.max(axis=0) - vertices.min(axis=0)
-        assert extent.max() > 1e-6, (
-            "self-loop geometry must be visible (non-degenerate); a zero-length "
-            "arc cannot render a loop"
+        points = _sample_loop(arrow.get_path())
+        distance = np.linalg.norm(points - center, axis=1)
+        assert distance[10:-10].min() > radius, (
+            "the loop must not cut across the node disc"
+        )
+        assert distance.max() > 1.5 * radius, (
+            "the loop apex must clear the node radius by a visible margin"
+        )
+
+    apex = points[distance.argmax()]
+    label = next(text for text in ax.texts if text.get_text() != "E0")
+    label_xy = np.array(label.get_position())
+    assert np.linalg.norm(label_xy - apex) < 0.5 * radius, (
+        "the edge label must sit adjacent to its own loop apex"
+    )
+    x0, x1 = ax.get_xlim()
+    y0, y1 = ax.get_ylim()
+    assert x0 < label_xy[0] < x1 and y0 < label_xy[1] < y1, (
+        "the edge label must remain inside the axes"
+    )
+
+
+def test_automaton_labels_stay_inside_axes_and_clear_of_the_title():
+    transitions = pd.DataFrame(
+        [
+            {
+                "source": f"E{i}",
+                "symbol": ALPHABET[i],
+                "target": f"E{i}",
+                "count": 10,
+                "probability": 1.0,
+            }
+            for i in range(3)
+        ]
+    )
+
+    fig = plot_automaton(transitions)
+    ax = fig.axes[0]
+    fig.suptitle("ε-machine approximation (fold test)", y=1.02)
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    axes_bbox = ax.get_window_extent(renderer)
+    title_bbox = fig._suptitle.get_window_extent(renderer)
+
+    assert ax.texts
+    for text in ax.texts:
+        bbox = text.get_window_extent(renderer)
+        assert axes_bbox.contains(bbox.x0, bbox.y0) and axes_bbox.contains(
+            bbox.x1, bbox.y1
+        ), f"label {text.get_text()!r} escaped the axes"
+        assert not bbox.overlaps(title_bbox), (
+            f"label {text.get_text()!r} collides with the figure title"
         )
