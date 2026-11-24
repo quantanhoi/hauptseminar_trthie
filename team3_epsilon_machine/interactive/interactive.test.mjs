@@ -26,6 +26,27 @@ function loadApi() {
 const data = dataPayload();
 const api = loadApi();
 
+function cssDeclarationsFor(selector) {
+  const style = html.match(/<style>([\s\S]*?)<\/style>/);
+  assert.ok(style, "the page must contain an inline stylesheet");
+  const blocks = style[1].matchAll(/([^{}]+)\{([^{}]*)\}/g);
+  for (const block of blocks) {
+    const selectors = block[1].split(",").map((part) => part.trim());
+    if (!selectors.includes(selector)) continue;
+    const declarations = {};
+    for (const entry of block[2].split(";")) {
+      const separator = entry.indexOf(":");
+      if (separator === -1) continue;
+      declarations[entry.slice(0, separator).trim()] = entry
+        .slice(separator + 1)
+        .trim();
+    }
+    return declarations;
+  }
+  return null;
+}
+
+
 test("decodeRuns expands every run-length encoded sequence to 1,000 frames", () => {
   const decoded = api.decodeRuns(data.encodedRuns);
   assert.equal(Object.keys(decoded).length, 18);
@@ -235,6 +256,28 @@ test("responsive accessibility basics and sparse-data caveats are visible", () =
   assert.match(html, /sparse/i);
   assert.match(html, /N=50|N\s*=\s*50/);
   assert.match(html, /one persistent state/i);
+});
+
+
+test("disclosure summary controls receive an effective 44 px target", () => {
+  const summaryCount = (html.match(/<summary[\s>]/g) || []).length;
+  assert.equal(summaryCount, 2, "the page has two disclosure summaries");
+  const summary = api && cssDeclarationsFor("summary");
+  assert.ok(summary, "a summary selector rule must exist");
+  const minimum = Number.parseFloat(summary["min-height"]);
+  assert.ok(
+    Number.isFinite(minimum) && minimum >= 44,
+    `summary min-height must be at least 44px, got ${summary["min-height"]}`,
+  );
+  const flexTarget =
+    summary.display === "flex" && summary["align-items"] === "center";
+  const padding =
+    Number.parseFloat(summary["padding-block"] || summary["padding-top"] || "0") ||
+    0;
+  assert.ok(
+    flexTarget || padding > 0,
+    "summary must add vertical alignment or padding inside its 44px target",
+  );
 });
 
 test("the default selection is a transition-containing fatty-acid run", () => {
