@@ -131,14 +131,14 @@ histories do merge into shared classes.
 
 ### 3.3 The primary automaton
 
-The richest fold (`cl_retarded`/`fatty_acid`, held-out seed 0) is three
+The richest fold (`vdw_only`/`fatty_acid`, held-out seed 1) is three
 disconnected self-loops:
 
 | State | History | Support | Dominant future |
 |-------|---------|---------|-----------------|
-| E0 | `large_cluster·large_cluster` | 1,211 | `large_cluster` 99.75 % |
-| E1 | `tetra_like·tetra_like` | 769 | `tetra_like` 99.87 % |
-| E2 | `loose_four_cluster·loose_four_cluster` | 11 | `loose_four_cluster` 90.9 % |
+| E0 | `tetra_like·tetra_like` | 1,544 | `tetra_like` 99.87 % |
+| E1 | `large_cluster·large_cluster` | 435 | `large_cluster` 99.08 % |
+| E2 | `loose_four_cluster·loose_four_cluster` | 10 | `loose_four_cluster` 90.0 % |
 
 Each state has exactly one self-loop with probability 1.0 (the emitted symbol is
 the state's own persistent macrostate). **No cross-state edge is observed in
@@ -365,4 +365,49 @@ md5sum data/processed/*.csv data/processed/*.json > /tmp/f1.md5
 .venv/bin/python -m src.pipeline --experiment
 md5sum data/processed/*.csv data/processed/*.json > /tmp/f2.md5
 diff /tmp/f1.md5 /tmp/f2.md5   # -> identical (deterministic)
+```
+
+### 8.5 Second review round — self-loop rendering regression
+
+A scoped re-review found one Important regression in the first fix:
+`plot_automaton`'s manual `FancyArrowPatch` passed identical start/end
+coordinates for self-loops, so `arc3,rad=0.3` collapsed to a zero-length
+(invisible) path, and edge labels sat on the node midpoint (colliding with node
+labels). Because the primary automaton is entirely self-loops, this degraded the
+required figure.
+
+**Fix.** Self-loops now use explicit nonzero geometry via
+`_self_loop_geometry(x, y)`, which returns distinct start/end points straddling
+the node (so the `arc3` connection draws a visible arc) and a label position
+offset above the loop apex. Regular parallel edges keep their per-edge arc
+offsets; labels are placed outside the loop. Confirmed the degenerate path has
+extent 0.0 while the fixed path has extent ≈0.59 in data units.
+
+**Behavioral test** (`test_plot_automaton_renders_a_visible_self_loop`): renders
+a single self-loop and asserts the `FancyArrowPatch` path has nonzero extent
+(`> 1e-6`); this fails on the zero-length geometry and passes only with the fix.
+`test_self_loop_geometry_is_nonzero_and_label_is_offset` pins that the geometry
+helper returns distinct start/end points and an externally placed label.
+(These are the two new tests; the suite grew 115 → 117.)
+
+**Report alignment.** Regenerating the figure surfaced that the illustrative
+"richest fold" resolves deterministically to `vdw_only`/`fatty_acid`, seed 1
+(not `cl_retarded`/`fatty_acid`, seed 0 as §3.3 previously named). Both are
+three-self-loop machines with the same qualitative structure; §3.3's fold name
+and support table were updated to match the actual figure.
+
+**Verification.**
+```bash
+.venv/bin/python -m pytest -q
+# 117 passed in 21.28s
+
+.venv/bin/jupyter nbconvert --to notebook --execute --inplace \
+  --ExecutePreprocessor.timeout=3600 notebooks/0*.ipynb
+# 4 notebooks executed, 0 error outputs
+
+.venv/bin/python -m src.pipeline --experiment   # regenerate primary_automaton.png
+md5sum figures/primary_automaton.png data/processed/*.csv data/processed/*.json > /tmp/g1.md5
+.venv/bin/python -m src.pipeline --experiment
+md5sum figures/primary_automaton.png data/processed/*.csv data/processed/*.json > /tmp/g2.md5
+diff /tmp/g1.md5 /tmp/g2.md5   # -> identical (deterministic)
 ```

@@ -53,12 +53,26 @@ def automaton_graph(transitions: pd.DataFrame, min_prob: float = 0.0):
     return graph
 
 
+def _self_loop_geometry(x: float, y: float, rad: float = 0.3):
+    """Return ``(start, end, label_xy)`` for a visible self-loop at ``(x, y)``.
+
+    ``start`` and ``end`` are distinct points straddling the node, so an
+    ``arc3`` connection between them draws a non-degenerate arc instead of a
+    zero-length path.  ``label_xy`` sits above the loop apex, offset from the
+    node centre so the edge label cannot collide with the node label.
+    """
+    start = (x - rad, y + 0.5 * rad)
+    end = (x + rad, y + 0.5 * rad)
+    label_xy = (x, y + 1.7 * rad)
+    return start, end, label_xy
+
+
 def plot_automaton(transitions: pd.DataFrame, min_prob: float = 0.0):
     """Draw a symbol-labelled directed graph of the ε-machine transitions.
 
     Parallel symbol-labelled transitions between the same states are drawn as
-    offset arcs (not overwritten), and self-loops are drawn as arcs so
-    persistent states stay readable.
+    offset arcs (not overwritten), and self-loops are drawn with explicit
+    nonzero geometry so they are visible as loops.
     """
     import networkx as nx
 
@@ -79,46 +93,66 @@ def plot_automaton(transitions: pd.DataFrame, min_prob: float = 0.0):
         groups[(u, v)].append(key)
 
     for (u, v), keys in groups.items():
-        x0, y0 = pos[u]
-        x1, y1 = pos[v]
-        count = len(keys)
-        for idx, key in enumerate(keys):
-            if u == v:
-                rad = 0.3
-            else:
+        if u == v:
+            # Self-loop: explicit nonzero geometry and an externally placed
+            # label so the loop is visible and does not collide with the node.
+            x, y = pos[u]
+            start, end, label_xy = _self_loop_geometry(x, y)
+            for idx, key in enumerate(keys):
+                data = graph[u][v][key]
+                rad = 0.35 + 0.08 * idx
+                arrow = mpatches.FancyArrowPatch(
+                    start,
+                    end,
+                    connectionstyle=f"arc3,rad={rad}",
+                    arrowstyle="->",
+                    mutation_scale=14,
+                    color="tab:gray",
+                    lw=1.2,
+                    zorder=2,
+                )
+                ax.add_patch(arrow)
+                ax.text(
+                    label_xy[0],
+                    label_xy[1] + 0.15 * idx,
+                    f"{data['symbol']}\n{data['probability']:.2f}",
+                    ha="center",
+                    va="center",
+                    fontsize=7,
+                )
+        else:
+            x0, y0 = pos[u]
+            x1, y1 = pos[v]
+            count = len(keys)
+            for idx, key in enumerate(keys):
+                data = graph[u][v][key]
                 # Spread parallel regular edges around the straight line.
                 rad = 0.15 * (idx - (count - 1) / 2.0)
-            arrow = mpatches.FancyArrowPatch(
-                (x0, y0),
-                (x1, y1),
-                connectionstyle=f"arc3,rad={rad}",
-                arrowstyle="->",
-                mutation_scale=14,
-                color="tab:gray",
-                lw=1.2,
-                zorder=2,
-            )
-            ax.add_patch(arrow)
-
-    for (u, v), keys in groups.items():
-        x0, y0 = pos[u]
-        x1, y1 = pos[v]
-        xm, ym = (x0 + x1) / 2.0, (y0 + y1) / 2.0
-        count = len(keys)
-        for idx, key in enumerate(keys):
-            data = graph[u][v][key]
-            offset = 0.08 * (idx - (count - 1) / 2.0)
-            ax.text(
-                xm + offset,
-                ym + offset + 0.03,
-                f"{data['symbol']}\n{data['probability']:.2f}",
-                ha="center",
-                va="center",
-                fontsize=7,
-            )
+                arrow = mpatches.FancyArrowPatch(
+                    (x0, y0),
+                    (x1, y1),
+                    connectionstyle=f"arc3,rad={rad}",
+                    arrowstyle="->",
+                    mutation_scale=14,
+                    color="tab:gray",
+                    lw=1.2,
+                    zorder=2,
+                )
+                ax.add_patch(arrow)
+                xm, ym = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+                offset = 0.08 * (idx - (count - 1) / 2.0)
+                ax.text(
+                    xm + offset,
+                    ym + offset + 0.03,
+                    f"{data['symbol']}\n{data['probability']:.2f}",
+                    ha="center",
+                    va="center",
+                    fontsize=7,
+                )
 
     ax.axis("off")
-    fig.tight_layout()
+    ax.relim()
+    ax.autoscale_view()
     return fig
 
 

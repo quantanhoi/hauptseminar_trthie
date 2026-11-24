@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from matplotlib.figure import Figure
+import matplotlib.patches as mpatches
 
 from src.evaluation import fallback_rate
 from src.pipeline import (
@@ -27,7 +28,7 @@ from src.pipeline import (
     stability_summary,
     synthetic_controls,
 )
-from src.visualization import automaton_graph, plot_automaton
+from src.visualization import _self_loop_geometry, automaton_graph, plot_automaton
 
 TEAM_ROOT = Path(__file__).resolve().parents[1]
 REAL_CSV = (
@@ -375,3 +376,38 @@ def test_plot_automaton_handles_an_empty_automaton():
         columns=["source", "symbol", "target", "count", "probability"]
     )
     assert isinstance(plot_automaton(empty), Figure)
+
+
+def test_self_loop_geometry_is_nonzero_and_label_is_offset():
+    x, y = 0.5, -0.5
+    start, end, label_xy = _self_loop_geometry(x, y)
+
+    # A self-loop needs distinct start/end points, otherwise the arc3 connection
+    # collapses to a zero-length (invisible) path.
+    assert start != end
+    # The edge label must not sit on the node centre (where the node label is).
+    assert label_xy != (x, y)
+    # The label sits above the loop apex, not inside the node.
+    assert label_xy[1] > max(start[1], end[1])
+
+
+def test_plot_automaton_renders_a_visible_self_loop():
+    transitions = pd.DataFrame(
+        [
+            {"source": "E0", "symbol": A, "target": "E0", "count": 10, "probability": 1.0},
+        ]
+    )
+
+    fig = plot_automaton(transitions)
+    ax = fig.axes[0]
+
+    arrows = [p for p in ax.patches if isinstance(p, mpatches.FancyArrowPatch)]
+    assert arrows, "expected at least one self-loop FancyArrowPatch"
+
+    for arrow in arrows:
+        vertices = arrow.get_path().vertices
+        extent = vertices.max(axis=0) - vertices.min(axis=0)
+        assert extent.max() > 1e-6, (
+            "self-loop geometry must be visible (non-degenerate); a zero-length "
+            "arc cannot render a loop"
+        )
