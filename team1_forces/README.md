@@ -62,7 +62,7 @@ team1_forces/
 │   ├── metrics.py         # Dwell/Escape/Return/Kontakt + Cluster-/Graphmetriken (§11)
 │   ├── export.py          # Team-2-CSVs in den exakten §17-Schemata
 │   └── plots.py           # gemeinsamer Plot-Stil
-├── notebooks/         # 01 Kraftkurven · 02 Paardynamik · 03 Cluster+Export · 04 Sweeps
+├── notebooks/         # 01 Kraftkurven · 02 Paardynamik · 03 Cluster+Export · 04 Sweeps · 05 MKR-Abgleich
 ├── tests/             # pytest-Suite (Physik-Konsistenz, Zonen, Metriken, Export)
 ├── interactive/       # eigenständige Lernseite, Node-Tests, deutsches Sprechskript
 ├── data/processed/    # positions.csv, pairs.csv, cluster_metrics.csv, parameters.csv
